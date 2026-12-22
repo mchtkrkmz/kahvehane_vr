@@ -4056,8 +4056,8 @@ export class VRCardScene {
     const defaultNames = ['Siz', 'Hasan Dayı', 'Hayrettin', 'Serdar'];
     const seatPillColors = ['#10b981', '#f59e0b', '#3b82f6', '#a855f7'];
 
-    // Check if these cards belong to a trick (e.g. Batak where playerIndex or seat is attached)
-    const isTrick = tableCards.some(tc => (tc && (tc.playerIndex !== undefined || tc.seat !== undefined)));
+    // Check if these cards belong to a Batak trick (Pişti always uses stacked center layout)
+    const isTrick = this.activeGameType === 'BATAK';
 
     if (isTrick) {
       // 4 clear quadrants angled subtly toward viewer eyes for high legibility in VR, Web, and Mobile
@@ -4154,8 +4154,11 @@ export class VRCardScene {
       3: new THREE.Vector3(-0.195, 0.842, 0)
     };
 
-    const targetPos = targetTablePos || quadrantOffsets[fromSeat] || new THREE.Vector3(0, 0.835, 0);
-    const duration = 420;
+    const defaultTarget = this.activeGameType === 'PISTI'
+      ? new THREE.Vector3(0, 0.842, 0.02)
+      : (quadrantOffsets[fromSeat] || new THREE.Vector3(0, 0.835, 0));
+    const targetPos = targetTablePos || defaultTarget;
+    const duration = this.mobileHandDockActive ? 260 : 420;
     const startTime = performance.now();
 
     const animObj = {

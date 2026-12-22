@@ -25,6 +25,9 @@ export class BatakGameEngine {
     this.biddingActive = false;
     this.choosingTrump = false;
     
+    this.playSeq = 0;
+    this.lastPlay = null;
+    this.lastCompletedTrick = null;
     this.gameState = 'IDLE'; // 'IDLE', 'BIDDING', 'CHOOSE_TRUMP', 'PLAYING', 'ROUND_OVER', 'GAME_OVER'
     this.eventListeners = [];
     this.gameLog = [];
@@ -84,6 +87,14 @@ export class BatakGameEngine {
       consecutivePasses: this.consecutivePasses,
       biddingActive: this.biddingActive,
       choosingTrump: this.choosingTrump,
+      playSeq: this.playSeq || 0,
+      lastPlay: this.lastPlay ? { ...this.lastPlay } : null,
+      lastCompletedTrick: this.lastCompletedTrick
+        ? {
+            ...this.lastCompletedTrick,
+            trick: (this.lastCompletedTrick.trick || []).map(t => ({ playerIndex: t.playerIndex, card: t.card }))
+          }
+        : null,
       gameState: this.gameState,
       players: this.players.map(p => ({
         id: p.id,
@@ -119,6 +130,14 @@ export class BatakGameEngine {
     this.consecutivePasses = snap.consecutivePasses ?? 0;
     this.biddingActive = Boolean(snap.biddingActive);
     this.choosingTrump = Boolean(snap.choosingTrump);
+    this.playSeq = snap.playSeq ?? this.playSeq ?? 0;
+    this.lastPlay = snap.lastPlay ? { ...snap.lastPlay } : null;
+    this.lastCompletedTrick = snap.lastCompletedTrick
+      ? {
+          ...snap.lastCompletedTrick,
+          trick: (snap.lastCompletedTrick.trick || []).map(t => ({ playerIndex: t.playerIndex, card: t.card }))
+        }
+      : null;
     this.gameState = snap.gameState ?? this.gameState;
     this.players = (snap.players || []).map(p => ({ ...p, hand: [...(p.hand || [])] }));
     if (Array.isArray(snap.roundHistory)) this.roundHistory = [...snap.roundHistory];
@@ -139,6 +158,8 @@ export class BatakGameEngine {
     this.currentRound++;
     this.deck = antiCheat.secureShuffle(createStandardDeck());
     this.currentTrick = [];
+    this.lastPlay = null;
+    this.lastCompletedTrick = null;
     this.trumpBroken = false;
     this.highestBid = 0;
     this.highestBidderIndex = -1;
@@ -496,8 +517,31 @@ export class BatakGameEngine {
     return 'Bu kart şu anda oynanamaz.';
   }
 
+  getTrickWinningPlay(trick = this.currentTrick) {
+    if (!Array.isArray(trick) || trick.length === 0) return null;
+    const leadSuit = trick[0].card.suit;
+    let winningPlay = trick[0];
+
+    for (let i = 1; i < trick.length; i++) {
+      const play = trick[i];
+      if (winningPlay.card.suit === this.trumpSuit) {
+        if (play.card.suit === this.trumpSuit && play.card.value > winningPlay.card.value) {
+          winningPlay = play;
+        }
+      } else {
+        if (play.card.suit === this.trumpSuit) {
+          winningPlay = play;
+        } else if (play.card.suit === leadSuit && play.card.value > winningPlay.card.value) {
+          winningPlay = play;
+        }
+      }
+    }
+    return winningPlay;
+  }
+
   playCard(playerIndex, cardId) {
     if (this.gameState !== 'PLAYING' || this.currentTurn !== playerIndex) return false;
+    if (this.currentTrick.length >= 4) return false;
     if (!this.isCardPlayable(playerIndex, cardId)) {
       const reason = this.getIllegalCardReason(playerIndex, cardId);
       this.log(`⚠️ Kural ihlali: ${reason || 'Bu kartı oynayamazsınız!'}`);
@@ -506,7 +550,12 @@ export class BatakGameEngine {
 
     const player = this.players[playerIndex];
     const cardIdx = player.hand.findIndex(c => c.id === cardId);
+    if (cardIdx === -1) return false;
     const playedCard = player.hand.splice(cardIdx, 1)[0];
+
+    if (this.currentTrick.length === 0) {
+      this.lastCompletedTrick = null;
+    }
 
     if (playedCard.suit === this.trumpSuit && !this.trumpBroken) {
       this.trumpBroken = true;
@@ -518,18 +567,33 @@ export class BatakGameEngine {
       card: playedCard
     });
 
+    this.playSeq++;
+    this.lastPlay = {
+      seq: this.playSeq,
+      playerIndex,
+      playerName: player.name,
+      card: playedCard,
+      trickCount: this.currentTrick.length,
+      isTrump: playedCard.suit === this.trumpSuit,
+      isLead: this.currentTrick.length === 1
+    };
+
     this.log(`${player.name}: ${playedCard.rank} ${playedCard.suitName}`);
     this.emit('card_played', {
       playerIndex,
       card: playedCard,
-      trickCount: this.currentTrick.length
+      trickCount: this.currentTrick.length,
+      isTrump: this.lastPlay.isTrump,
+      isLead: this.lastPlay.isLead,
+      playSeq: this.playSeq,
+      lastPlay: this.lastPlay
     });
 
     if (this.currentTrick.length === 4) {
       // Trick is complete
       setTimeout(() => {
         this.evaluateTrick();
-      }, 1000);
+      }, 1250);
     } else {
       // Next player in trick
       this.currentTurn = (this.currentTurn + 1) % 4;
@@ -541,34 +605,27 @@ export class BatakGameEngine {
   }
 
   evaluateTrick() {
-    const leadSuit = this.currentTrick[0].card.suit;
-    let winningPlay = this.currentTrick[0];
-
-    for (let i = 1; i < this.currentTrick.length; i++) {
-      const play = this.currentTrick[i];
-      // If current winner is trump:
-      if (winningPlay.card.suit === this.trumpSuit) {
-        if (play.card.suit === this.trumpSuit && play.card.value > winningPlay.card.value) {
-          winningPlay = play;
-        }
-      } else {
-        // If current winner is lead suit:
-        if (play.card.suit === this.trumpSuit) {
-          winningPlay = play; // Trump beats lead suit
-        } else if (play.card.suit === leadSuit && play.card.value > winningPlay.card.value) {
-          winningPlay = play;
-        }
-      }
-    }
+    if (this.gameState !== 'PLAYING' || this.currentTrick.length === 0) return;
+    const winningPlay = this.getTrickWinningPlay(this.currentTrick);
+    if (!winningPlay) return;
 
     const winner = this.players[winningPlay.playerIndex];
+    const trickCopy = this.currentTrick.map(t => ({ playerIndex: t.playerIndex, card: t.card }));
     winner.tricksTaken++;
+    this.lastCompletedTrick = {
+      seq: this.playSeq,
+      winnerIndex: winner.id,
+      winnerName: winner.name,
+      winningCard: winningPlay.card,
+      trick: trickCopy
+    };
     this.log(`🏆 Eli ${winner.name} aldı (${winningPlay.card.rank} ${winningPlay.card.suitName})! Toplam: ${winner.tricksTaken}`);
 
     this.emit('trick_completed', {
       winnerIndex: winner.id,
+      winnerName: winner.name,
       winningCard: winningPlay.card,
-      trick: this.currentTrick
+      trick: trickCopy
     });
 
     this.currentTrick = [];
@@ -577,6 +634,7 @@ export class BatakGameEngine {
     const allCardsPlayed = this.players.every(p => p.hand.length === 0);
     if (allCardsPlayed) {
       setTimeout(() => {
+        if (this.gameState !== 'PLAYING') return;
         this.endRound();
       }, 1200);
     } else {

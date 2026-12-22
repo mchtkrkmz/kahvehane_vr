@@ -12,9 +12,13 @@ export class PistiGameEngine {
     this.deck = [];
     this.currentTurn = 0;
     this.roundDealCount = 0; // Number of deals this game
-    this.maxDeals = playerCount === 2 ? 6 : 3;
+    this.maxDeals = playerCount === 2 ? 6 : playerCount === 3 ? 4 : 3;
     this.currentRound = 0;
     this.lastCapturerIndex = -1;
+    this.playSeq = 0;
+    this.lastPlay = null;
+    this.recentPlays = [];
+    this._lastMoveCaptured = false;
     this.gameState = 'IDLE'; // 'IDLE', 'DEALING', 'PLAYING', 'ROUND_OVER', 'GAME_OVER'
     this.eventListeners = [];
     this.gameLog = [];
@@ -69,6 +73,9 @@ export class PistiGameEngine {
       gameState: this.gameState,
       deckCount: this.deck.length,
       tableCards: this.tableCards,
+      playSeq: this.playSeq || 0,
+      lastPlay: this.lastPlay ? { ...this.lastPlay } : null,
+      recentPlays: (this.recentPlays || []).slice(-6).map(item => ({ ...item })),
       players: this.players.map(p => ({
         id: p.id,
         name: p.name,
@@ -96,6 +103,11 @@ export class PistiGameEngine {
     this.lastCapturerIndex = snap.lastCapturerIndex ?? -1;
     this.gameState = snap.gameState ?? this.gameState;
     this.tableCards = snap.tableCards || [];
+    this.playSeq = snap.playSeq ?? this.playSeq ?? 0;
+    this.lastPlay = snap.lastPlay ? { ...snap.lastPlay } : null;
+    this.recentPlays = Array.isArray(snap.recentPlays)
+      ? snap.recentPlays.slice(-6).map(item => ({ ...item }))
+      : [];
     // Dummy deck array length indicator for UI display on guests
     this.deck = new Array(snap.deckCount ?? 0).fill(null);
     this.players = (snap.players || []).map(p => ({
@@ -125,6 +137,9 @@ export class PistiGameEngine {
     this.tableCards = [];
     this.roundDealCount = 0;
     this.lastCapturerIndex = -1;
+    this.lastPlay = null;
+    this.recentPlays = [];
+    this._lastMoveCaptured = false;
     this.currentTurn = (this.currentRound - 1) % this.playerCount;
     this.gameState = 'DEALING';
 
@@ -144,6 +159,24 @@ export class PistiGameEngine {
         faceUp,
         isHiddenBase: i < 3
       });
+    }
+
+    const topOpen = this.tableCards[this.tableCards.length - 1]?.card || null;
+    if (topOpen) {
+      this.playSeq++;
+      const openRecord = {
+        seq: this.playSeq,
+        type: 'table_open',
+        playerIndex: -1,
+        playerName: 'Ortada',
+        card: topOpen,
+        matchedCard: null,
+        capturedCount: 0,
+        tableCountAfter: this.tableCards.length,
+        points: 0
+      };
+      this.lastPlay = openRecord;
+      this.recentPlays = [openRecord];
     }
 
     this.log(`Yeni Pişti eli başladı. Masaya 4 kart açıldı.`);
@@ -221,13 +254,40 @@ export class PistiGameEngine {
     // Add card to table visually first
     this.tableCards.push({ card: playedCard, faceUp: true, isHiddenBase: false, playerIndex });
 
+    const didCapture = isPisti || isCaptured;
+    const capturedTotal = didCapture ? this.tableCards.length : 0;
+    const pistiPoints = isJackPisti ? 20 : isPisti ? 10 : 0;
+
+    this.playSeq++;
+    const playRecord = {
+      seq: this.playSeq,
+      type: isJackPisti ? 'jack_pisti' : isPisti ? 'pisti' : isCaptured ? 'capture' : 'play',
+      playerIndex,
+      playerName: player.name,
+      card: playedCard,
+      matchedCard: topCard || null,
+      capturedCount: capturedTotal,
+      tableCountAfter: didCapture ? 0 : this.tableCards.length,
+      points: pistiPoints
+    };
+    this.lastPlay = playRecord;
+    if (!Array.isArray(this.recentPlays)) this.recentPlays = [];
+    this.recentPlays.push(playRecord);
+    while (this.recentPlays.length > 6) this.recentPlays.shift();
+    this._lastMoveCaptured = didCapture;
+
     this.emit('card_played', {
       playerIndex,
       card: playedCard,
+      matchedCard: topCard || null,
       tableCount: this.tableCards.length,
       isPisti,
       isJackPisti,
-      isCaptured: isCaptured || isPisti
+      isCaptured: didCapture,
+      capturedCount: capturedTotal,
+      points: pistiPoints,
+      playSeq: this.playSeq,
+      lastPlay: playRecord
     });
 
     if (isPisti) {
@@ -266,6 +326,7 @@ export class PistiGameEngine {
       if (this.roundDealCount < this.maxDeals && this.deck.length > 0) {
         // Next deal in round
         setTimeout(() => {
+          if (this.gameState === 'IDLE' || this.gameState === 'GAME_OVER' || this.gameState === 'ROUND_OVER') return;
           this.dealHands();
         }, 1200);
         return;
@@ -285,7 +346,9 @@ export class PistiGameEngine {
   checkTurnAction() {
     const activePlayer = this.players[this.currentTurn];
     if (activePlayer && activePlayer.isBot && this.gameState === 'PLAYING') {
-      const delay = 900 + Math.random() * 600;
+      const wasCapture = this._lastMoveCaptured;
+      this._lastMoveCaptured = false;
+      const delay = wasCapture ? (1350 + Math.random() * 450) : (900 + Math.random() * 550);
       setTimeout(() => {
         if (this.currentTurn === activePlayer.id && this.gameState === 'PLAYING') {
           const chosenCard = this.chooseBotCard(activePlayer);

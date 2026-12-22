@@ -238,10 +238,126 @@ assert(mainJs.includes('getIllegalCardReason'), 'getIllegalCardReason missing in
 assert(mainJs.includes('showWelcomeScreen') && mainJs.includes('hideWelcomeScreen'), 'Welcome screen lifecycle methods missing in main.js');
 assert(mainJs.includes('this.showWelcomeScreen(true)'), 'App init must open welcome screen instead of jumping straight into Batak');
 assert(mainJs.includes('kickRoomPlayer'), 'kickRoomPlayer missing in main.js');
+assert(mainJs.includes('renderMobilePlayedStage'), 'renderMobilePlayedStage missing in main.js');
+assert(mainJs.includes('function escapeHtml('), 'escapeHtml helper missing in main.js');
+assert(html.includes('id="mobile-played-stage"'), 'mobile-played-stage missing in index.html');
+assert(sceneJs.includes("const isTrick = this.activeGameType === 'BATAK';"), 'scene.js renderTableCards must use activeGameType === BATAK');
+assert(css.includes('.mobile-played-stage'), '.mobile-played-stage styles missing in style.css');
+assert(css.includes('pointer-events: auto;') && css.includes('-webkit-overflow-scrolling: touch;'), 'mobile .played-cards-feed scrollability missing in style.css');
 assert(serverJs.includes("case 'KICK_PLAYER'") && serverJs.includes('KICKED_FROM_ROOM'), 'Server KICK_PLAYER protocol missing in server.js');
-assert(sw.includes('vr-kiraathane-v18'), 'Service worker cache must be bumped to v18');
+assert(sw.includes('vr-kiraathane-v19'), 'Service worker cache must be bumped to v19');
 
-console.log('6. Verifying Host Kick Player (P2P + Client Events)...');
+console.log('6. Verifying Pisti & Batak live played-card tracking, snapshot sync & 5th-card guard...');
+// Pişti live tracking: table_open, play, capture, Pişti (+10), Vale Pişti (+20), sub-deal preservation, snapshot roundtrip
+const pLive = new PistiGameEngine(2, 101);
+pLive.initPlayers([
+  { name: 'Oyuncu', isBot: false },
+  { name: 'Bot1', isBot: true },
+]);
+pLive.startNewMatch();
+assert.equal(pLive.lastPlay?.type, 'table_open', 'Pisti startNewRound must record table_open in lastPlay');
+assert.equal(pLive.recentPlays.length, 1, 'Pisti recentPlays must start with table_open');
+const openSeq = pLive.playSeq;
+assert(openSeq >= 1, 'Pisti playSeq must increment on table_open');
+
+// Force controlled scenario: normal play -> Pişti -> Vale Pişti -> capture
+pLive.gameState = 'PLAYING';
+pLive.currentTurn = 0;
+pLive.tableCards = [{ card: mkCard('s7', 'S', '7', 7), faceUp: true, isHiddenBase: false }];
+pLive.players[0].hand = [mkCard('h7', 'H', '7', 7), mkCard('dJ', 'D', 'J', 11), mkCard('c9', 'C', '9', 9)];
+pLive.players[1].hand = [mkCard('cJ', 'C', 'J', 11), mkCard('h4', 'H', '4', 4), mkCard('sJ', 'S', 'J', 11)];
+
+assert.equal(pLive.playCard(0, 'h7'), true, 'Playing matching 7 on single 7 should make Pişti');
+assert.equal(pLive.lastPlay?.type, 'pisti', 'lastPlay.type should be pisti');
+assert.equal(pLive.lastPlay?.points, 10, 'Normal Pişti should award 10 points');
+assert.equal(pLive.lastPlay?.matchedCard?.id, 's7', 'lastPlay.matchedCard should record captured card');
+assert.equal(pLive.lastPlay?.capturedCount, 2, 'Pişti captures 2 cards');
+
+// Next turn: Bot1 plays cJ onto empty table
+pLive.currentTurn = 1;
+assert.equal(pLive.playCard(1, 'cJ'), true, 'Playing Jack on empty table is normal play');
+assert.equal(pLive.lastPlay?.type, 'play');
+
+// Next turn: Oyuncu plays dJ on single cJ -> ÇİFT PİŞTİ (jack_pisti, +20)!
+pLive.currentTurn = 0;
+assert.equal(pLive.playCard(0, 'dJ'), true, 'Playing Jack on single Jack should make jack_pisti');
+assert.equal(pLive.lastPlay?.type, 'jack_pisti', 'lastPlay.type should be jack_pisti');
+assert.equal(pLive.lastPlay?.points, 20, 'Jack Pişti should award 20 points');
+
+// Normal capture (2 cards already on table -> Jack captures without pisti)
+pLive.tableCards = [
+  { card: mkCard('c2', 'C', '2', 2), faceUp: true, isHiddenBase: false },
+  { card: mkCard('h5', 'H', '5', 5), faceUp: true, isHiddenBase: false },
+];
+pLive.currentTurn = 1;
+assert.equal(pLive.playCard(1, 'sJ'), true, 'Playing Jack on 2+ cards should capture');
+assert.equal(pLive.lastPlay?.type, 'capture');
+assert.equal(pLive.lastPlay?.capturedCount, 3);
+
+// Snapshot roundtrip & dealHands preservation
+const seqBeforeDeal = pLive.playSeq;
+const lastBeforeDeal = pLive.lastPlay?.card?.id;
+pLive.dealHands();
+assert.equal(pLive.playSeq, seqBeforeDeal, 'Sub-deal dealHands must preserve playSeq');
+assert.equal(pLive.lastPlay?.card?.id, lastBeforeDeal, 'Sub-deal dealHands must preserve lastPlay');
+const pLiveSnap = pLive.getSnapshot();
+const pLiveGuest = new PistiGameEngine(2, 101);
+pLiveGuest.applySnapshot(pLiveSnap);
+assert.equal(pLiveGuest.playSeq, pLive.playSeq, 'Pisti snapshot must preserve playSeq');
+assert.equal(pLiveGuest.lastPlay?.card?.id, pLive.lastPlay?.card?.id, 'Pisti snapshot must preserve lastPlay');
+assert.equal(pLiveGuest.recentPlays.length, pLive.recentPlays.length, 'Pisti snapshot must preserve recentPlays');
+
+// Prevent Pişti timers from keeping Node alive
+pLive.gameState = 'IDLE';
+
+// Batak live tracking: getTrickWinningPlay, 5th-card guard, lastCompletedTrick, snapshot roundtrip
+const bLive = new BatakGameEngine('IHALELI', 10);
+bLive.initPlayers([
+  { name: 'Oyuncu', isBot: false },
+  { name: 'Bot1', isBot: true },
+  { name: 'Bot2', isBot: true },
+  { name: 'Bot3', isBot: true },
+]);
+bLive.gameState = 'PLAYING';
+bLive.trumpSuit = 'S';
+bLive.trumpBroken = false;
+bLive.currentTurn = 0;
+bLive.currentTrick = [];
+bLive.players[0].hand = [mkCard('h10', 'H', '10', 10), mkCard('d2', 'D', '2', 2)];
+bLive.players[1].hand = [mkCard('hK', 'H', 'K', 13)];
+bLive.players[2].hand = [mkCard('s3', 'S', '3', 3)];
+bLive.players[3].hand = [mkCard('h2', 'H', '2', 2)];
+
+assert.equal(bLive.playCard(0, 'h10'), true);
+assert.equal(bLive.lastPlay?.isLead, true, 'First card in trick should set isLead');
+assert.equal(bLive.playCard(1, 'hK'), true);
+assert.equal(bLive.getTrickWinningPlay()?.playerIndex, 1, 'Higher lead suit should lead');
+assert.equal(bLive.playCard(2, 's3'), true);
+assert.equal(bLive.lastPlay?.isTrump, true, 'Trump card should set isTrump');
+assert.equal(bLive.getTrickWinningPlay()?.playerIndex, 2, 'Trump should beat lead suit');
+assert.equal(bLive.playCard(3, 'h2'), true);
+assert.equal(bLive.currentTrick.length, 4);
+
+// 5th-card guard during trick evaluation delay
+bLive.currentTurn = 0;
+assert.equal(bLive.playCard(0, 'd2'), false, 'Batak must reject 5th card when currentTrick already has 4 cards');
+
+bLive.evaluateTrick();
+assert.equal(bLive.lastCompletedTrick?.winnerIndex, 2, 'lastCompletedTrick must record trump winner seat 2');
+assert.equal(bLive.lastCompletedTrick?.trick?.length, 4, 'lastCompletedTrick must retain all 4 trick cards');
+const bSnap = bLive.getSnapshot();
+const bGuest = new BatakGameEngine('IHALELI', 10);
+bGuest.applySnapshot(bSnap);
+assert.equal(bGuest.playSeq, bLive.playSeq, 'Batak snapshot must preserve playSeq');
+assert.equal(bGuest.lastCompletedTrick?.winnerIndex, 2, 'Batak snapshot must preserve lastCompletedTrick');
+assert.equal(bGuest.lastCompletedTrick?.trick?.length, 4, 'Batak snapshot must preserve completed trick cards');
+bLive.gameState = 'IDLE';
+
+// Prevent 3-player maxDeals regression check
+const p3 = new PistiGameEngine(3, 101);
+assert.equal(p3.maxDeals, 4, '3-player Pisti maxDeals should be 4');
+
+console.log('7. Verifying Host Kick Player (P2P + Client Events)...');
 const nm = new NetworkManager();
 nm.transportMode = 'p2p';
 nm.isHost = true;

@@ -49,6 +49,15 @@ function getSuitSvg(suitId, className = '') {
   return `<svg viewBox="0 0 24 24" aria-hidden="true" class="${className}"><path fill="currentColor" d="${pathD}"/></svg>`;
 }
 
+function escapeHtml(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
 class AppManager {
   constructor() {
     this.scene = null;
@@ -155,6 +164,7 @@ class AppManager {
       btnSortColor: document.getElementById('btn-sort-color'),
       btnSortNumber: document.getElementById('btn-sort-number'),
       btnPhotoDemo: document.getElementById('btn-photo-demo'),
+      mobilePlayedStage: document.getElementById('mobile-played-stage'),
       mobileHandDock: document.getElementById('mobile-hand-dock'),
       mobileInfoStrip: document.getElementById('mobile-info-strip'),
       mobileActionBar: document.getElementById('mobile-action-bar'),
@@ -259,6 +269,12 @@ class AppManager {
 
     this.selectedTileIndex = -1;
     this.selectedCardId = null;
+    this.lastRenderedPlaySeq = -1;
+    this._lastMobileStageKey = '';
+    this.mobileStageCollapsed = false;
+    this._pistiCaptureHoldUntil = 0;
+    this._pistiCaptureHoldCards = null;
+    this._batakTrickSweepUntil = 0;
     this.init();
   }
 
@@ -326,6 +342,8 @@ class AppManager {
     this.scene?.setMobileHandDockActive?.(active);
     this.syncAiCoachVisibility();
     this.renderMobileHandDock();
+    this.renderMobilePlayedStage();
+    this.renderPlayedCardsFeed();
   }
 
   renderMobileHandDock() {
@@ -333,6 +351,7 @@ class AppManager {
     if (!dock) return;
     if (!this.isMobileHandMode() || !this.gameEngine || this.welcomeVisible) {
       dock.style.display = 'none';
+      if (this.dom.mobilePlayedStage) this.dom.mobilePlayedStage.style.display = 'none';
       return;
     }
 
@@ -352,7 +371,10 @@ class AppManager {
     const isPlayingState = isOkeyType
       ? this.gameEngine.gameState !== 'GAME_OVER'
       : this.gameEngine.gameState === 'PLAYING';
-    const isMyTurn = this.gameEngine.currentTurn === mySeat && isPlayingState;
+    const isMyTurn =
+      this.gameEngine.currentTurn === mySeat &&
+      isPlayingState &&
+      (this.currentGameType !== 'BATAK' || (this.gameEngine.currentTrick?.length || 0) < 4);
 
     const prevCardScroll = this.dom.mobileCardsTray?.scrollLeft || 0;
     const prevIstakaScroll = this.dom.mobileIstakaTray?.scrollLeft || 0;
@@ -490,8 +512,16 @@ class AppManager {
         const tablePill = document.createElement('span');
         tablePill.className = 'm-toolbar-pill';
         if (tableCards.length > 0) {
-          const topMeta = getCardMeta(tableCards[tableCards.length - 1]);
+          const topMeta = getCardMeta(tableCards[tableCards.length - 1].card || tableCards[tableCards.length - 1]);
           tablePill.innerHTML = `Masa (${tableCards.length}): <strong style="color:${topMeta.isRed ? '#f87171' : '#f8fafc'}">${topMeta.symbol} ${topMeta.rank}</strong>`;
+        } else if (this.gameEngine.lastPlay?.card) {
+          const lastMeta = getCardMeta(this.gameEngine.lastPlay.card);
+          const tag = this.gameEngine.lastPlay.type === 'jack_pisti'
+            ? 'Çift Pişti'
+            : this.gameEngine.lastPlay.type === 'pisti'
+              ? 'Pişti'
+              : 'Aldı';
+          tablePill.innerHTML = `Son: <strong style="color:${lastMeta.isRed ? '#f87171' : '#f8fafc'}">${lastMeta.symbol} ${lastMeta.rank}</strong> (${tag})`;
         } else {
           tablePill.textContent = 'Masa: Boş';
         }
@@ -782,6 +812,7 @@ class AppManager {
       });
       istakaTray.scrollLeft = prevIstakaScroll;
     }
+    this.renderMobilePlayedStage();
   }
 
   init() {
@@ -2006,14 +2037,36 @@ class AppManager {
     spatialVoice.syncPeersWithRoom(networkManager.roomPlayers);
 
     // Trigger remote animations / sounds cleanly
-    if (evt?.type === 'deal_complete' || evt?.type === 'table_deal') {
+    if (evt?.type === 'table_deal' || (evt?.type === 'deal_complete' && this.currentGameType !== 'PISTI')) {
       this.clearPlayedFeed();
+      this._pistiCaptureHoldUntil = 0;
+      this._pistiCaptureHoldCards = null;
+      this._batakTrickSweepUntil = 0;
       if (evt?.type === 'table_deal' && this.currentGameType === 'PISTI' && this.gameEngine.tableCards?.length > 0) {
         const topTable = this.gameEngine.tableCards[this.gameEngine.tableCards.length - 1];
         this.recordPlayedMove(0, topTable.card || topTable, 'card', 'Ortada');
       }
     } else if (evt?.type === 'card_played' && evt.card) {
       this.recordPlayedMove(evt.playerIndex, evt.card, 'card');
+      if (this.currentGameType === 'PISTI') {
+        if (evt.isCaptured || evt.isPisti) {
+          const total = this.getTotalPlayersCount();
+          const vSeat = this.toVisualSeat(evt.playerIndex, total);
+          const snapTable = Array.isArray(this.gameEngine.tableCards) ? this.gameEngine.tableCards : [];
+          this._pistiCaptureHoldCards = snapTable.length > 0
+            ? snapTable.map((tc) => ({
+                ...tc,
+                playerIndex: tc.playerIndex !== undefined ? this.toVisualSeat(tc.playerIndex, total) : undefined,
+              }))
+            : [{ card: evt.card, faceUp: true, playerIndex: vSeat }];
+          this._pistiCaptureHoldUntil = performance.now() + 720;
+        } else {
+          this._pistiCaptureHoldUntil = 0;
+          this._pistiCaptureHoldCards = null;
+        }
+      } else if (this.currentGameType === 'BATAK') {
+        this._batakTrickSweepUntil = 0;
+      }
     } else if (evt?.type === 'tile_discarded' && evt.tile) {
       this.recordPlayedMove(evt.playerIndex, evt.tile, 'tile');
     }
@@ -2040,6 +2093,24 @@ class AppManager {
       if (vSeat !== 0) {
         this.scene.animateCardPlay(evt.card, vSeat, null, () => this.refreshCurrentGameViews());
       }
+    } else if (evt?.type === 'pile_captured' && this.currentGameType === 'PISTI') {
+      const vCapturer = this.toVisualSeat(evt.playerIndex, this.getTotalPlayersCount());
+      setTimeout(() => {
+        this.scene.animateTrickCollection(vCapturer, () => {
+          this._pistiCaptureHoldUntil = 0;
+          this._pistiCaptureHoldCards = null;
+          this.refreshCurrentGameViews();
+        });
+      }, 550);
+    } else if (evt?.type === 'trick_completed' && this.currentGameType === 'BATAK') {
+      const vWinner = this.toVisualSeat(evt.winnerIndex, 4);
+      this._batakTrickSweepUntil = performance.now() + 1050;
+      setTimeout(() => {
+        this.scene.animateTrickCollection(vWinner, () => {
+          this._batakTrickSweepUntil = 0;
+          this.refreshCurrentGameViews();
+        });
+      }, 450);
     } else if (evt?.type === 'tile_discarded' && evt.tile) {
       const vSeat = this.toVisualSeat(evt.playerIndex);
       if (vSeat !== 0) {
@@ -2066,7 +2137,10 @@ class AppManager {
     if (this.currentGameType === 'BATAK') {
       const suit = SUITS[this.gameEngine.trumpSuit] || SUITS.S;
       this.dom.hudTrump.innerHTML = `<span style="color:${suit.isRed ? '#ef4444' : '#60a5fa'}">${suit.symbol} ${suit.name}</span>`;
-      const isMyTurn = this.gameEngine.gameState === 'PLAYING' && this.gameEngine.currentTurn === mySeat;
+      const isMyTurn =
+        this.gameEngine.gameState === 'PLAYING' &&
+        this.gameEngine.currentTurn === mySeat &&
+        (this.gameEngine.currentTrick?.length || 0) < 4;
       const legalIds = isMyTurn ? this.gameEngine.getLegalCards(mySeat).map((c) => c.id) : null;
       const recId = this.hasAIAccess() && this.aiEnabled ? this.currentAdvice?.recommendedCard?.id || null : null;
       this.scene.renderPlayerHand(myPlayer?.hand || [], legalIds, recId);
@@ -2075,7 +2149,11 @@ class AppManager {
         ...tc,
         playerIndex: this.toVisualSeat(tc.playerIndex, 4),
       }));
-      this.scene.renderTableCards(visualTrick);
+      if (visualTrick.length > 0) {
+        this.scene.renderTableCards(visualTrick);
+      } else if (performance.now() >= (this._batakTrickSweepUntil || 0)) {
+        this.scene.renderTableCards([]);
+      }
       this.updateBatakHUD();
 
       if (this.gameEngine.gameState === 'BIDDING' && this.gameEngine.bidTurn === mySeat) {
@@ -2105,7 +2183,13 @@ class AppManager {
         ...tc,
         playerIndex: tc.playerIndex !== undefined ? this.toVisualSeat(tc.playerIndex, total) : undefined,
       }));
-      this.scene.renderTableCards(visualTable);
+      if (visualTable.length > 0) {
+        this.scene.renderTableCards(visualTable);
+      } else if (performance.now() < (this._pistiCaptureHoldUntil || 0) && this._pistiCaptureHoldCards) {
+        this.scene.renderTableCards(this._pistiCaptureHoldCards);
+      } else {
+        this.scene.renderTableCards([]);
+      }
       this.updatePistiHUD();
       if (this.gameEngine.gameState === 'ROUND_OVER' || this.gameEngine.gameState === 'HAND_OVER') {
         this.showRoundEndUI();
@@ -2157,6 +2241,7 @@ class AppManager {
       }
     }
 
+    this.renderMobilePlayedStage();
     this.updateAIAdvisor();
   }
 
@@ -2535,7 +2620,377 @@ class AppManager {
     this.hideActionPanel();
     if (this.scene) this.scene.resetSceneObjects();
     this.setSelectedTile(-1);
+    this.lastRenderedPlaySeq = -1;
+    this._lastMobileStageKey = '';
+    this._pistiCaptureHoldUntil = 0;
+    this._pistiCaptureHoldCards = null;
+    this._batakTrickSweepUntil = 0;
     this.clearPlayedFeed();
+    this.renderMobilePlayedStage();
+  }
+
+  // --- MOBILE LIVE PLAYED-CARDS STAGE (Detailed Pişti & Batak View) ---
+  getMobileSeatLabel(engineSeat, totalPlayers = this.getTotalPlayersCount()) {
+    const vSeat = this.toVisualSeat(engineSeat, totalPlayers);
+    const posMap = { 0: 'Siz', 1: 'Sağ', 2: 'Karşı', 3: 'Sol' };
+    return {
+      vSeat,
+      posLabel: posMap[vSeat] || `Koltuk ${vSeat + 1}`,
+      dotCls: `seat-${vSeat}`,
+    };
+  }
+
+  getPistiCardScoreTag(card) {
+    if (!card) return '';
+    if (card.suit === 'D' && card.rank === '10') return '+3P';
+    if (card.suit === 'C' && card.rank === '2') return '+2P';
+    if (card.rank === 'J') return 'Vale +1P';
+    if (card.rank === 'A') return '+1P';
+    return '';
+  }
+
+  renderMobilePlayedStage() {
+    const stage = this.dom.mobilePlayedStage;
+    if (!stage) return;
+
+    const isCardGame = this.currentGameType === 'BATAK' || this.currentGameType === 'PISTI';
+    const gs = this.gameEngine?.gameState;
+    const hideForBatakPhase = this.currentGameType === 'BATAK' && (gs === 'BIDDING' || gs === 'CHOOSE_TRUMP');
+    if (!this.isMobileHandMode() || !this.gameEngine || this.welcomeVisible || !isCardGame || hideForBatakPhase) {
+      stage.style.display = 'none';
+      this._lastMobileStageKey = '';
+      return;
+    }
+
+    const players = this.gameEngine.players || [];
+    const total = players.length || (this.currentGameType === 'BATAK' ? 4 : 2);
+    const mySeat = this.getMySeat();
+    const playSeq = this.gameEngine.playSeq || 0;
+    const lastPlay = this.gameEngine.lastPlay || null;
+    const isNewPlay = Boolean(lastPlay && lastPlay.seq !== this.lastRenderedPlaySeq);
+
+    const playerCountsKey = players
+      .map((p) => (this.currentGameType === 'BATAK' ? p.tricksTaken || 0 : p.captured?.length || 0))
+      .join(',');
+    const trickLen = this.currentGameType === 'BATAK' ? this.gameEngine.currentTrick?.length || 0 : 0;
+    const tableLen = this.currentGameType === 'PISTI' ? this.gameEngine.tableCards?.length || 0 : 0;
+    const lastDoneSeq = this.gameEngine.lastCompletedTrick?.seq ?? '';
+    const deckLen = this.currentGameType === 'PISTI' ? this.gameEngine.deck?.length || 0 : 0;
+    const stageKey = `${this.currentGameType}|${gs}|${playSeq}|${this.gameEngine.currentTurn}|${trickLen}|${tableLen}|${lastDoneSeq}|${this.gameEngine.trumpSuit || ''}|${deckLen}|${this.mobileStageCollapsed ? 1 : 0}|${playerCountsKey}`;
+
+    stage.style.display = 'flex';
+    if (stageKey === this._lastMobileStageKey) return;
+
+    const cleanName = (engineSeat, fallbackName) => {
+      if (engineSeat === mySeat) return 'Siz';
+      const raw = fallbackName || players[engineSeat]?.name || `Oyuncu ${Number(engineSeat) + 1}`;
+      return String(raw).replace(/\s*\(Bot\)/i, '').trim();
+    };
+
+    const cardPillHtml = (card) => {
+      const m = getCardMeta(card);
+      return `<span class="m-stage-card-pill ${m.isRed ? 'red' : 'black'}">${getSuitSvg(m.suitId, 'm-stage-pill-svg')}${escapeHtml(m.suitName)} ${escapeHtml(m.court || m.rank)}</span>`;
+    };
+
+    const toggleLabel = this.mobileStageCollapsed ? '▴ Göster' : '▾ Gizle';
+
+    if (this.currentGameType === 'BATAK') {
+      const currentTrick = Array.isArray(this.gameEngine.currentTrick) ? this.gameEngine.currentTrick : [];
+      const completed = currentTrick.length === 0 ? this.gameEngine.lastCompletedTrick : null;
+      const shownTrick = currentTrick.length > 0 ? currentTrick : completed?.trick || [];
+      const isCompletedView = currentTrick.length === 0 && Boolean(completed);
+      const leadCard = shownTrick[0]?.card || null;
+      const leadSuitObj = leadCard ? SUITS[leadCard.suit] || SUITS.S : null;
+      const trumpObj = SUITS[this.gameEngine.trumpSuit] || SUITS.S;
+      const winningPlay =
+        shownTrick.length > 0 && typeof this.gameEngine.getTrickWinningPlay === 'function'
+          ? this.gameEngine.getTrickWinningPlay(shownTrick)
+          : null;
+
+      let headlineHtml = '';
+      if (isCompletedView && completed) {
+        const wName = cleanName(completed.winnerIndex, completed.winnerName);
+        headlineHtml = `🏆 <strong>${escapeHtml(wName)}</strong> eli aldı ${cardPillHtml(completed.winningCard)}`;
+      } else if (lastPlay?.card && currentTrick.length > 0) {
+        const seatMeta = this.getMobileSeatLabel(lastPlay.playerIndex, 4);
+        const pName = cleanName(lastPlay.playerIndex, lastPlay.playerName);
+        const actorTxt = seatMeta.vSeat === 0 ? 'Siz' : `${escapeHtml(pName)} (${seatMeta.posLabel})`;
+        const tagHtml = lastPlay.isTrump
+          ? '<span class="m-stage-tag trump">KOZ</span>'
+          : lastPlay.isLead
+            ? '<span class="m-stage-tag lead">YER AÇTI</span>'
+            : '';
+        headlineHtml = `<span class="m-slot-dot ${seatMeta.dotCls}"></span><strong>${actorTxt}</strong> attı ${cardPillHtml(lastPlay.card)} ${tagHtml}`;
+      } else {
+        const turnSeat = this.gameEngine.currentTurn;
+        const tName = cleanName(turnSeat);
+        headlineHtml = `🎯 <strong>${escapeHtml(tName)}</strong> ilk kartı açıyor...`;
+      }
+
+      const trumpMeta = `<span class="m-stage-meta-pill ${trumpObj.isRed ? 'red' : 'blue'}">Koz: ${trumpObj.symbol} ${escapeHtml(trumpObj.name)}</span>`;
+      const leadMeta = leadSuitObj
+        ? `<span class="m-stage-meta-pill ${leadSuitObj.isRed ? 'red' : 'slate'}">Yer: ${leadSuitObj.symbol} ${escapeHtml(leadSuitObj.name)}</span>`
+        : '';
+
+      const playBySeat = new Map();
+      shownTrick.forEach((tc, idx) => {
+        playBySeat.set(tc.playerIndex, { card: tc.card, order: idx + 1, playerIndex: tc.playerIndex });
+      });
+
+      const visualOrder = [3, 2, 1, 0];
+      const slotsHtml = visualOrder
+        .map((vSeatTarget) => {
+          const engineSeat = players.findIndex((_, s) => this.toVisualSeat(s, 4) === vSeatTarget);
+          if (engineSeat === -1) return '';
+          const player = players[engineSeat];
+          const seatMeta = this.getMobileSeatLabel(engineSeat, 4);
+          const pName = cleanName(engineSeat, player?.name);
+          const play = playBySeat.get(engineSeat);
+          const isTurnNow = !isCompletedView && gs === 'PLAYING' && this.gameEngine.currentTurn === engineSeat;
+
+          let bodyHtml = '';
+          if (play) {
+            const meta = getCardMeta(play.card);
+            const isLatest = !isCompletedView && lastPlay && play.order === shownTrick.length && play.playerIndex === lastPlay.playerIndex;
+            const isWinner = isCompletedView && completed?.winnerIndex === engineSeat;
+            const isLeading = !isCompletedView && winningPlay?.playerIndex === engineSeat && shownTrick.length > 0;
+            const isTrumpCard = play.card.suit === this.gameEngine.trumpSuit;
+            const badgeHtml = isWinner
+              ? '<span class="m-stage-badge win">🏆 ALDI</span>'
+              : isLeading
+                ? '<span class="m-stage-badge lead-win">👑 ÖNDE</span>'
+                : isTrumpCard
+                  ? '<span class="m-stage-badge trump">KOZ</span>'
+                  : play.order === 1
+                    ? '<span class="m-stage-badge yer">YER</span>'
+                    : '';
+            const cardClasses = [
+              'm-stage-card',
+              meta.isRed ? 'red' : 'black',
+              isLatest ? 'latest' : '',
+              isWinner || isLeading ? 'winning' : '',
+              isTrumpCard ? 'trump-card' : '',
+              isNewPlay && isLatest ? 'pop' : '',
+            ]
+              .filter(Boolean)
+              .join(' ');
+            const shortCardName = `${meta.suitName} ${meta.court || meta.rank}`;
+            bodyHtml = `
+              <div class="${cardClasses}">
+                <span class="m-stage-order">${play.order}.</span>
+                ${badgeHtml}
+                <div class="m-stage-card-top">
+                  <span class="m-stage-card-rank">${escapeHtml(meta.rank)}</span>
+                  ${getSuitSvg(meta.suitId, 'm-stage-card-suit')}
+                </div>
+                <div class="m-stage-card-mid">${getSuitSvg(meta.suitId, 'm-stage-card-big-suit')}</div>
+                <div class="m-stage-card-name">${escapeHtml(shortCardName)}</div>
+              </div>
+            `;
+          } else {
+            bodyHtml = `
+              <div class="m-stage-empty${isTurnNow ? ' active-turn' : ''}">
+                <span>${isTurnNow ? '🎯 Oynuyor' : 'Bekliyor'}</span>
+                <small>${player?.tricksTaken || 0} el</small>
+              </div>
+            `;
+          }
+
+          return `
+            <div class="m-stage-slot${isTurnNow ? ' turn-seat' : ''}">
+              <div class="m-slot-head">
+                <span class="m-slot-dot ${seatMeta.dotCls}"></span>
+                <span class="m-slot-name" title="${escapeHtml(pName)}">${escapeHtml(pName)}</span>
+                <span class="m-slot-pos">${seatMeta.vSeat === 0 ? '' : seatMeta.posLabel}</span>
+              </div>
+              ${bodyHtml}
+            </div>
+          `;
+        })
+        .join('');
+
+      stage.innerHTML = `
+        <div class="m-stage-header">
+          <div class="m-stage-headline">${headlineHtml}</div>
+          <div class="m-stage-meta">
+            ${trumpMeta}${leadMeta}
+            <button type="button" class="m-stage-toggle" data-stage-toggle="1">${toggleLabel}</button>
+          </div>
+        </div>
+        ${this.mobileStageCollapsed ? '' : `<div class="m-stage-batak-grid">${slotsHtml}</div>`}
+      `;
+    } else {
+      // PİŞTİ LIVE PLAYED STAGE
+      const tableCards = Array.isArray(this.gameEngine.tableCards) ? this.gameEngine.tableCards : [];
+      const topEntry = tableCards.length > 0 ? tableCards[tableCards.length - 1] : null;
+      const topCard = topEntry ? topEntry.card || topEntry : null;
+      const recentPlays = Array.isArray(this.gameEngine.recentPlays) ? this.gameEngine.recentPlays : [];
+
+      let headlineHtml = '';
+      if (lastPlay?.card) {
+        if (lastPlay.type === 'table_open') {
+          headlineHtml = `🃏 Masaya açılan ${cardPillHtml(lastPlay.card)}`;
+        } else {
+          const seatMeta = this.getMobileSeatLabel(lastPlay.playerIndex, total);
+          const pName = cleanName(lastPlay.playerIndex, lastPlay.playerName);
+          const actorTxt = seatMeta.vSeat === 0 ? 'Siz' : `${escapeHtml(pName)} (${seatMeta.posLabel})`;
+          if (lastPlay.type === 'jack_pisti') {
+            headlineHtml = `<span class="m-slot-dot ${seatMeta.dotCls}"></span>🔥 <strong>${actorTxt}</strong> ÇİFT PİŞTİ! ${cardPillHtml(lastPlay.card)} <span class="m-stage-tag pisti">+20P</span>`;
+          } else if (lastPlay.type === 'pisti') {
+            headlineHtml = `<span class="m-slot-dot ${seatMeta.dotCls}"></span>⚡ <strong>${actorTxt}</strong> PİŞTİ! ${cardPillHtml(lastPlay.card)} <span class="m-stage-tag pisti">+10P</span>`;
+          } else if (lastPlay.type === 'capture') {
+            headlineHtml = `<span class="m-slot-dot ${seatMeta.dotCls}"></span>📥 <strong>${actorTxt}</strong> ${lastPlay.capturedCount || 0} kartı aldı ${cardPillHtml(lastPlay.card)}`;
+          } else {
+            headlineHtml = `<span class="m-slot-dot ${seatMeta.dotCls}"></span><strong>${actorTxt}</strong> attı ${cardPillHtml(lastPlay.card)}`;
+          }
+        }
+      } else {
+        headlineHtml = '🃏 Masa hazır — kart bekleniyor';
+      }
+
+      const tableMeta =
+        tableCards.length > 0
+          ? `<span class="m-stage-meta-pill slate">Masa: ${tableCards.length}</span>`
+          : '<span class="m-stage-meta-pill slate">Masa Boş</span>';
+      const deckMeta = `<span class="m-stage-meta-pill slate">Deste: ${deckLen}</span>`;
+
+      let spotlightHtml = '';
+      if (topCard) {
+        const meta = getCardMeta(topCard);
+        const scoreTag = this.getPistiCardScoreTag(topCard);
+        const hasOwner = topEntry?.playerIndex !== undefined && topEntry.playerIndex >= 0;
+        const ownerLabel = hasOwner
+          ? `${cleanName(topEntry.playerIndex)} (${this.getMobileSeatLabel(topEntry.playerIndex, total).posLabel})`
+          : 'Masada Açılan';
+        const ownerDot = hasOwner ? this.getMobileSeatLabel(topEntry.playerIndex, total).dotCls : 'seat-open';
+        const popCls = isNewPlay && lastPlay?.type !== 'capture' && lastPlay?.type !== 'pisti' && lastPlay?.type !== 'jack_pisti' ? ' pop' : '';
+        spotlightHtml = `
+          <div class="m-pisti-spotlight">
+            <div class="m-pisti-big-card ${meta.isRed ? 'red' : 'black'}${popCls}">
+              <div class="m-pisti-big-corner top">
+                <span>${escapeHtml(meta.rank)}</span>
+                ${getSuitSvg(meta.suitId, 'm-pisti-big-suit-sm')}
+              </div>
+              <div class="m-pisti-big-center">
+                ${getSuitSvg(meta.suitId, 'm-pisti-big-suit-lg')}
+                ${meta.court ? `<small>${escapeHtml(meta.court.toUpperCase())}</small>` : ''}
+              </div>
+            </div>
+            <div class="m-pisti-detail">
+              <div class="m-pisti-owner"><span class="m-slot-dot ${ownerDot}"></span><span>${escapeHtml(ownerLabel)}</span></div>
+              <div class="m-pisti-card-title ${meta.isRed ? 'red' : 'black'}">${escapeHtml(meta.suitName)} ${escapeHtml(meta.court || meta.rank)}</div>
+              <div class="m-pisti-badges">
+                <span class="m-stage-tag lead">Yerde ${tableCards.length} Kart</span>
+                ${tableCards.length === 1 ? '<span class="m-stage-tag pisti">⚡ Pişti Şansı</span>' : ''}
+                ${scoreTag ? `<span class="m-stage-tag trump">${escapeHtml(scoreTag)}</span>` : ''}
+              </div>
+            </div>
+          </div>
+        `;
+      } else if (lastPlay?.card && (lastPlay.type === 'capture' || lastPlay.type === 'pisti' || lastPlay.type === 'jack_pisti')) {
+        const meta = getCardMeta(lastPlay.card);
+        const seatMeta = this.getMobileSeatLabel(lastPlay.playerIndex, total);
+        const pName = cleanName(lastPlay.playerIndex, lastPlay.playerName);
+        const isPistiHit = lastPlay.type === 'pisti' || lastPlay.type === 'jack_pisti';
+        const evtText =
+          lastPlay.type === 'jack_pisti'
+            ? '🔥 ÇİFT PİŞTİ (+20)'
+            : lastPlay.type === 'pisti'
+              ? '⚡ PİŞTİ (+10)'
+              : `📥 ${lastPlay.capturedCount || 0} Kartı Aldı`;
+        const matchedMeta = lastPlay.matchedCard ? getCardMeta(lastPlay.matchedCard) : null;
+        spotlightHtml = `
+          <div class="m-pisti-spotlight captured${isPistiHit ? ' pisti-hit' : ''}">
+            <div class="m-pisti-big-card ${meta.isRed ? 'red' : 'black'}${isNewPlay ? ' pop' : ''}">
+              <div class="m-pisti-big-corner top">
+                <span>${escapeHtml(meta.rank)}</span>
+                ${getSuitSvg(meta.suitId, 'm-pisti-big-suit-sm')}
+              </div>
+              <div class="m-pisti-big-center">
+                ${getSuitSvg(meta.suitId, 'm-pisti-big-suit-lg')}
+                ${meta.court ? `<small>${escapeHtml(meta.court.toUpperCase())}</small>` : ''}
+              </div>
+            </div>
+            <div class="m-pisti-detail">
+              <div class="m-pisti-owner"><span class="m-slot-dot ${seatMeta.dotCls}"></span><span>${escapeHtml(pName)}</span></div>
+              <div class="m-pisti-card-title ${meta.isRed ? 'red' : 'black'}">${escapeHtml(meta.suitName)} ${escapeHtml(meta.court || meta.rank)}</div>
+              <div class="m-pisti-badges">
+                <span class="m-stage-tag ${isPistiHit ? 'pisti' : 'capture'}">${evtText}</span>
+                ${matchedMeta ? `<span class="m-stage-tag lead">Aldığı: ${escapeHtml(matchedMeta.suitName)} ${escapeHtml(matchedMeta.court || matchedMeta.rank)}</span>` : ''}
+              </div>
+              <div class="m-pisti-sub">Masa boş — sıradaki kart bekleniyor</div>
+            </div>
+          </div>
+        `;
+      } else {
+        spotlightHtml = `
+          <div class="m-pisti-spotlight empty">
+            <div class="m-pisti-empty-msg">Masa boş — sıradaki kart bekleniyor</div>
+          </div>
+        `;
+      }
+
+      const historyItems = recentPlays.slice(-4).reverse();
+      const historyHtml = historyItems
+        .map((item, idx) => {
+          const m = getCardMeta(item.card);
+          const isOpen = item.type === 'table_open';
+          const seatMeta = isOpen ? { dotCls: 'seat-open', vSeat: -1 } : this.getMobileSeatLabel(item.playerIndex, total);
+          const who = isOpen ? 'Açılan' : cleanName(item.playerIndex, item.playerName);
+          const tag =
+            item.type === 'jack_pisti'
+              ? '<span class="m-hist-tag pisti">🔥+20</span>'
+              : item.type === 'pisti'
+                ? '<span class="m-hist-tag pisti">⚡+10</span>'
+                : item.type === 'capture'
+                  ? `<span class="m-hist-tag capture">📥${item.capturedCount || ''}</span>`
+                  : isOpen
+                    ? '<span class="m-hist-tag open">Açılan</span>'
+                    : '';
+          return `
+            <div class="m-pisti-hist-item${idx === 0 ? ' latest' : ''}">
+              <div class="m-hist-player"><span class="m-slot-dot ${seatMeta.dotCls}"></span><span>${escapeHtml(who)}</span></div>
+              <div class="m-hist-card ${m.isRed ? 'red' : 'black'}">
+                ${getSuitSvg(m.suitId, 'm-hist-svg')}
+                <span>${escapeHtml(m.rank)}</span>
+              </div>
+              <div class="m-hist-label">${escapeHtml(m.suitName)} ${escapeHtml(m.court || m.rank)}</div>
+              ${tag}
+            </div>
+          `;
+        })
+        .join('');
+
+      stage.innerHTML = `
+        <div class="m-stage-header">
+          <div class="m-stage-headline">${headlineHtml}</div>
+          <div class="m-stage-meta">
+            ${tableMeta}${deckMeta}
+            <button type="button" class="m-stage-toggle" data-stage-toggle="1">${toggleLabel}</button>
+          </div>
+        </div>
+        ${
+          this.mobileStageCollapsed
+            ? ''
+            : `<div class="m-stage-pisti-body">${spotlightHtml}<div class="m-pisti-history">${historyHtml}</div></div>`
+        }
+      `;
+    }
+
+    const toggleBtn = stage.querySelector('[data-stage-toggle="1"]');
+    if (toggleBtn) {
+      toggleBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        soundFx.playButtonClick();
+        this.mobileStageCollapsed = !this.mobileStageCollapsed;
+        this.renderMobilePlayedStage();
+      });
+    }
+
+    this._lastMobileStageKey = stageKey;
+    if (lastPlay?.seq) {
+      this.lastRenderedPlaySeq = lastPlay.seq;
+    }
   }
 
   // --- LIVE PLAYED CARDS / TILES FEED (Web, Mobile & VR HUD) ---
@@ -2580,6 +3035,10 @@ class AppManager {
     const summary = items.map((m) => `${m.name}: ${m.label}`).join('  •  ');
     if (this.scene?.setPlayedSummary) this.scene.setPlayedSummary(summary);
     if (!feed) return;
+    if (this.isMobileHandMode() && (this.currentGameType === 'BATAK' || this.currentGameType === 'PISTI')) {
+      feed.style.display = 'none';
+      return;
+    }
     if (items.length === 0) {
       feed.style.display = 'none';
       feed.innerHTML = '';
@@ -2593,10 +3052,11 @@ class AppManager {
         .map((m, idx) => {
           const svg = m.suitId ? getSuitSvg(m.suitId, 'played-chip-svg') : '';
           const latest = idx === items.length - 1 ? ' latest' : '';
-          return `<span class="played-card-chip${latest}"><span class="played-chip-player">${m.name}</span><span class="played-chip-badge ${m.colorCls}">${svg}${m.label}</span></span>`;
+          return `<span class="played-card-chip${latest}"><span class="played-chip-player">${escapeHtml(m.name)}</span><span class="played-chip-badge ${m.colorCls}">${svg}${escapeHtml(m.label)}</span></span>`;
         })
         .join('');
     feed.style.display = 'flex';
+    feed.scrollLeft = feed.scrollWidth;
   }
 
   getOkeyTileHighlights() {
@@ -4149,34 +4609,59 @@ class AppManager {
       const isMyTurn = data.currentTurn === mySeat;
       const turnPlayer = this.gameEngine.players[data.currentTurn];
       this.updateBatakHUD(isMyTurn ? '🌟 SIRA SİZDE! Kart seçin veya yukarı sürükleyin.' : `${turnPlayer?.name} oynuyor...`);
+      this.renderMobilePlayedStage();
       this.updateAIAdvisor();
       this.syncHostStateToGuests({ type: event, currentTurn: data.currentTurn });
     } else if (event === 'card_played') {
+      this._batakTrickSweepUntil = 0;
       this.recordPlayedMove(data.playerIndex, data.card, 'card');
+      this.scene.renderOpponentHands(this.toVisualArray(this.gameEngine.players));
+      this.updateBatakHUD();
+      this.renderMobilePlayedStage();
       const vSeat = this.toVisualSeat(data.playerIndex, 4);
       this.scene.animateCardPlay(data.card, vSeat, null, () => {
         const visualTrick = (this.gameEngine.currentTrick || []).map((tc) => ({
           ...tc,
           playerIndex: this.toVisualSeat(tc.playerIndex, 4),
         }));
-        this.scene.renderTableCards(visualTrick);
+        if (visualTrick.length > 0) {
+          this.scene.renderTableCards(visualTrick);
+        }
       });
       this.updateAIAdvisor();
-      this.syncHostStateToGuests({ type: 'card_played', playerIndex: data.playerIndex, card: data.card });
+      this.syncHostStateToGuests({
+        type: 'card_played',
+        playerIndex: data.playerIndex,
+        card: data.card,
+        trickCount: data.trickCount,
+        isTrump: Boolean(data.isTrump),
+        isLead: Boolean(data.isLead),
+        playSeq: data.playSeq,
+      });
     } else if (event === 'trick_completed') {
       const winner = this.gameEngine.players[data.winnerIndex];
       const vWinner = this.toVisualSeat(data.winnerIndex, 4);
+      this._batakTrickSweepUntil = performance.now() + 1050;
       this.updateBatakHUD(`Eli ${winner?.name} aldı!`);
+      this.renderMobilePlayedStage();
       setTimeout(() => {
         this.scene.animateTrickCollection(vWinner, () => {
+          this._batakTrickSweepUntil = 0;
           this.updateBatakHUD();
           this.updateAIAdvisor();
+          this.renderMobilePlayedStage();
         });
       }, 650);
-      this.syncHostStateToGuests({ type: 'trick_completed', winnerIndex: data.winnerIndex });
+      this.syncHostStateToGuests({
+        type: 'trick_completed',
+        winnerIndex: data.winnerIndex,
+        winnerName: winner?.name || '',
+        winningCard: data.winningCard || null,
+      });
     } else if (event === 'round_ended') {
       this.updateBatakHUD(`${data.round}. Tur Tamamlandı! (${data.round}/${data.totalRounds})`);
       this.showBatakRoundEndUI();
+      this.renderMobilePlayedStage();
       this.updateAIAdvisor();
       this.syncHostStateToGuests({ type: 'round_ended', round: data.round });
     } else if (event === 'match_winner') {
@@ -4516,18 +5001,22 @@ class AppManager {
     if (event === 'log') {
       this.appendLog(data.message);
     } else if (event === 'table_deal') {
+      this._pistiCaptureHoldUntil = 0;
+      this._pistiCaptureHoldCards = null;
       this.clearPlayedFeed();
       if (data.tableCards?.length > 0) {
         const top = data.tableCards[data.tableCards.length - 1];
         this.recordPlayedMove(0, top.card || top, 'card', 'Ortada');
       }
       this.scene.renderTableCards(data.tableCards);
+      this.renderMobilePlayedStage();
       soundFx.playCardDeal();
       this.syncHostStateToGuests({ type: 'table_deal' });
     } else if (event === 'deal_complete') {
       this.updatePistiHUD('Kartlar Dağıtıldı');
       this.scene.renderPlayerHand(myPlayer?.hand || []);
       this.scene.renderOpponentHands(this.toVisualArray(this.gameEngine.players));
+      this.renderMobilePlayedStage();
       this.updateAIAdvisor();
       this.syncHostStateToGuests({ type: 'deal_complete' });
     } else if (event === 'turn_changed') {
@@ -4535,37 +5024,76 @@ class AppManager {
       this.updatePistiHUD(
         isMyTurn ? '🌟 SIRA SİZDE! Kart atın.' : `${this.gameEngine.players[data.currentTurn]?.name || 'Rakip'} oynuyor...`
       );
+      this.renderMobilePlayedStage();
       this.updateAIAdvisor();
       this.syncHostStateToGuests({ type: 'turn_changed', currentTurn: data.currentTurn });
     } else if (event === 'card_played') {
+      const visualTableWithPlay = (this.gameEngine.tableCards || []).map((tc) => ({
+        ...tc,
+        playerIndex: tc.playerIndex !== undefined ? this.toVisualSeat(tc.playerIndex, total) : undefined,
+      }));
+      if (data.isCaptured || data.isPisti) {
+        this._pistiCaptureHoldCards = visualTableWithPlay;
+        this._pistiCaptureHoldUntil = performance.now() + 720;
+      } else {
+        this._pistiCaptureHoldUntil = 0;
+        this._pistiCaptureHoldCards = null;
+      }
       this.recordPlayedMove(data.playerIndex, data.card, 'card');
+      this.scene.renderOpponentHands(this.toVisualArray(this.gameEngine.players));
+      this.updatePistiHUD();
+      this.renderMobilePlayedStage();
       const vSeat = this.toVisualSeat(data.playerIndex, total);
       this.scene.animateCardPlay(data.card, vSeat, null, () => {
-        const visualTable = (this.gameEngine.tableCards || []).map((tc) => ({
-          ...tc,
-          playerIndex: tc.playerIndex !== undefined ? this.toVisualSeat(tc.playerIndex, total) : undefined,
-        }));
-        this.scene.renderTableCards(visualTable);
+        if (performance.now() < (this._pistiCaptureHoldUntil || 0) && this._pistiCaptureHoldCards) {
+          this.scene.renderTableCards(this._pistiCaptureHoldCards);
+        } else {
+          const visualTable = (this.gameEngine.tableCards || []).map((tc) => ({
+            ...tc,
+            playerIndex: tc.playerIndex !== undefined ? this.toVisualSeat(tc.playerIndex, total) : undefined,
+          }));
+          this.scene.renderTableCards(visualTable);
+        }
       });
       this.updateAIAdvisor();
-      this.syncHostStateToGuests({ type: 'card_played', playerIndex: data.playerIndex, card: data.card });
+      this.syncHostStateToGuests({
+        type: 'card_played',
+        playerIndex: data.playerIndex,
+        card: data.card,
+        matchedCard: data.matchedCard || null,
+        isPisti: Boolean(data.isPisti),
+        isJackPisti: Boolean(data.isJackPisti),
+        isCaptured: Boolean(data.isCaptured),
+        capturedCount: data.capturedCount || 0,
+        playSeq: data.playSeq,
+      });
     } else if (event === 'pisti_event') {
       soundFx.playPistiChime();
       this.triggerVictoryCelebration(0.5);
       this.updatePistiHUD(`⚡ ${data.isJackPisti ? 'ÇİFT PİŞTİ (+20)' : 'PİŞTİ (+10)'}!`);
+      this.renderMobilePlayedStage();
       this.syncHostStateToGuests({ type: 'pisti_event', isJackPisti: data.isJackPisti });
     } else if (event === 'pile_captured') {
       const vCapturer = this.toVisualSeat(data.playerIndex, total);
       setTimeout(() => {
         this.scene.animateTrickCollection(vCapturer, () => {
+          this._pistiCaptureHoldUntil = 0;
+          this._pistiCaptureHoldCards = null;
           this.updatePistiHUD();
+          this.renderMobilePlayedStage();
           this.updateAIAdvisor();
         });
-      }, 600);
-      this.syncHostStateToGuests({ type: 'pile_captured', playerIndex: data.playerIndex });
+      }, 550);
+      this.syncHostStateToGuests({
+        type: 'pile_captured',
+        playerIndex: data.playerIndex,
+        capturedCount: data.capturedCount || 0,
+        isPisti: Boolean(data.isPisti),
+      });
     } else if (event === 'round_ended') {
       this.updatePistiHUD('El Bitti! Skorlar güncellendi.');
       this.showRoundEndUI('Pişti Eli Tamamlandı — Skorlar Güncellendi');
+      this.renderMobilePlayedStage();
       this.updateAIAdvisor();
       this.syncHostStateToGuests({ type: 'round_ended' });
     } else if (event === 'match_winner') {
