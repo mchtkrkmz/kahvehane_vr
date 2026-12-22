@@ -245,7 +245,33 @@ assert(sceneJs.includes("const isTrick = this.activeGameType === 'BATAK';"), 'sc
 assert(css.includes('.mobile-played-stage'), '.mobile-played-stage styles missing in style.css');
 assert(css.includes('pointer-events: auto;') && css.includes('-webkit-overflow-scrolling: touch;'), 'mobile .played-cards-feed scrollability missing in style.css');
 assert(serverJs.includes("case 'KICK_PLAYER'") && serverJs.includes('KICKED_FROM_ROOM'), 'Server KICK_PLAYER protocol missing in server.js');
-assert(sw.includes('vr-kiraathane-v19'), 'Service worker cache must be bumped to v19');
+assert(sw.includes('vr-kiraathane-v20'), 'Service worker cache must be bumped to v20');
+assert(html.includes('id="avatar-picker-solo"'), 'avatar-picker-solo missing in index.html');
+
+console.log('5b. Verifying 21 Yeşilçam & Kıraathane avatars have unique real portrait photos...');
+const { AVAILABLE_AVATARS } = await import('./src/vr/avatars.js');
+const avatarsSrc = fs.readFileSync(path.join(ROOT, 'src/vr/avatars.js'), 'utf8');
+assert(AVAILABLE_AVATARS.length >= 20, `Expected at least 20 avatars, got ${AVAILABLE_AVATARS.length}`);
+const requiredAvatarIds = [
+  'inek_saban', 'tulum_hayri', 'damat_ferit', 'guduk_necmi', 'domdom_ali',
+  'mahmut_hoca', 'badi_ekrem', 'hafize_ana', 'turist_omer', 'cuneyt_arkin',
+  'turkan_soray', 'kadir_inanir', 'ayse', 'zeki_alasya', 'hulusi_kentmen',
+  'ilyas_salman', 'dayi', 'hayrettin', 'serdar', 'kahkaha_dayi', 'gozluklu_abi',
+];
+const seenImages = new Set();
+for (const reqId of requiredAvatarIds) {
+  assert(AVAILABLE_AVATARS.some((a) => a.id === reqId), `Missing required avatar id: ${reqId}`);
+}
+for (const av of AVAILABLE_AVATARS) {
+  assert(typeof av.image === 'string' && av.image.startsWith('./assets/'), `Avatar ${av.id} must have a ./assets/ image path`);
+  assert(!seenImages.has(av.image), `Duplicate avatar image path detected for ${av.id}: ${av.image}`);
+  seenImages.add(av.image);
+  const absImg = path.join(ROOT, 'public', av.image.replace(/^\.\//, ''));
+  assert(fs.existsSync(absImg), `Avatar image file missing: ${absImg}`);
+  const stat = fs.statSync(absImg);
+  assert(stat.size > 2000, `Avatar image ${av.image} is unexpectedly small (${stat.size} bytes)`);
+  assert(avatarsSrc.includes(`case '${av.id}':`), `createAvatarById missing case for '${av.id}'`);
+}
 
 console.log('6. Verifying Pisti & Batak live played-card tracking, snapshot sync & 5th-card guard...');
 // Pişti live tracking: table_open, play, capture, Pişti (+10), Vale Pişti (+20), sub-deal preservation, snapshot roundtrip

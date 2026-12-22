@@ -758,36 +758,41 @@ body, html {
   box-shadow: 0 0 12px rgba(56, 189, 248, 0.3);
 }
 
-/* Avatar Picker 6-grid */
+/* Avatar Picker Grid (21 Yeşilçam & Kıraathane Real Portraits) */
 .avatar-picker-grid {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
   gap: 8px;
-  max-height: 200px;
+  max-height: 245px;
   overflow-y: auto;
   padding: 2px;
 }
 
+.solo-avatar-picker {
+  max-height: 175px;
+}
+
 .avatar-card {
-  background: rgba(15, 23, 42, 0.7);
+  background: rgba(15, 23, 42, 0.72);
   border: 1.5px solid rgba(148, 163, 184, 0.2);
   border-radius: 12px;
-  padding: 8px 10px;
+  padding: 7px 8px;
   cursor: pointer;
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
+  min-width: 0;
   transition: all 0.2s ease;
 }
 
 .avatar-card:hover {
-  background: rgba(30, 41, 59, 0.8);
-  border-color: rgba(212, 175, 55, 0.5);
+  background: rgba(30, 41, 59, 0.85);
+  border-color: rgba(212, 175, 55, 0.55);
   transform: translateY(-2px);
 }
 
 .avatar-card.selected {
-  background: linear-gradient(135deg, rgba(212, 175, 55, 0.2), rgba(245, 158, 11, 0.2));
+  background: linear-gradient(135deg, rgba(212, 175, 55, 0.22), rgba(245, 158, 11, 0.22));
   border-color: #d4af37;
   box-shadow: 0 0 14px rgba(212, 175, 55, 0.35);
 }
@@ -804,14 +809,54 @@ body, html {
   height: 44px;
   border-radius: 50%;
   object-fit: cover;
+  object-position: center 20%;
   border: 2px solid rgba(212, 175, 55, 0.6);
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
+  background: #1e293b;
 }
 
 .avatar-card.selected .avatar-photo-thumb {
   border-color: #f59e0b;
   box-shadow: 0 0 10px rgba(245, 158, 11, 0.6);
 }
+
+.lobby-avatar-thumb {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  object-fit: cover;
+  object-position: center 20%;
+  border: 2px solid rgba(212, 175, 55, 0.65);
+  flex-shrink: 0;
+  background: #1e293b;
+}
+
+.auth-avatar-photo {
+  width: 68px;
+  height: 68px;
+  border-radius: 50%;
+  object-fit: cover;
+  object-position: center 20%;
+  border: 2.5px solid var(--border-gold);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5);
+  background: #1e293b;
+}
+
+.m-slot-avatar {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  object-fit: cover;
+  object-position: center 20%;
+  border: 1.5px solid #94a3b8;
+  flex-shrink: 0;
+  background: #1e293b;
+}
+
+.m-slot-avatar.seat-0 { border-color: #10b981; }
+.m-slot-avatar.seat-1 { border-color: #f59e0b; }
+.m-slot-avatar.seat-2 { border-color: #3b82f6; }
+.m-slot-avatar.seat-3 { border-color: #a855f7; }
 
 .avatar-icon {
   font-size: 1.8rem;
@@ -820,18 +865,26 @@ body, html {
 .avatar-info {
   display: flex;
   flex-direction: column;
+  min-width: 0;
+  text-align: left;
 }
 
 .avatar-name {
-  font-size: 0.9rem;
+  font-size: 0.86rem;
   font-weight: 700;
   color: #f8fafc;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .avatar-role {
-  font-size: 0.68rem;
+  font-size: 0.66rem;
   color: #94a3b8;
   line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* Lobby Players Grid */
@@ -1769,7 +1822,7 @@ body, html {
 
   .avatar-picker-grid {
     grid-template-columns: repeat(2, 1fr);
-    max-height: 170px;
+    max-height: 205px;
   }
 
   .lobby-players-grid {

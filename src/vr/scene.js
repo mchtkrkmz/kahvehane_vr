@@ -1409,7 +1409,7 @@ export class VRCardScene {
       this.speechIndicators.clear();
     }
 
-    const defaultPresets = ['dayi', 'hayrettin', 'serdar'];
+    const defaultPresets = ['inek_saban', 'damat_ferit', 'guduk_necmi'];
     const seatConfigs = [
       { seat: 1, pos: [1.02, 0, 0], rotY: -Math.PI / 2 },
       { seat: 2, pos: [0, 0, -1.02], rotY: 0 },
@@ -1442,13 +1442,13 @@ export class VRCardScene {
     this.backgroundAvatars = [];
 
     // Side Table 1 (Back Right Cafe Table — Tavla Masası)
-    this.buildCafeTableWithPatrons(3.6, 0, -3.2, ['kahkaha_dayi', 'gozluklu_abi'], true);
+    this.buildCafeTableWithPatrons(3.6, 0, -3.2, ['tulum_hayri', 'badi_ekrem'], true);
 
     // Side Table 2 (Back Left Cafe Table)
-    this.buildCafeTableWithPatrons(-3.6, 0, -3.2, ['ayse', 'hayrettin'], false);
+    this.buildCafeTableWithPatrons(-3.6, 0, -3.2, ['mahmut_hoca', 'hafize_ana'], false);
 
     // Side Table 3 (Front Right Cafe Table)
-    this.buildCafeTableWithPatrons(3.8, 0, 1.8, ['serdar', 'dayi'], false);
+    this.buildCafeTableWithPatrons(3.8, 0, 1.8, ['turist_omer', 'kahkaha_dayi'], false);
   }
 
   buildCafeTableWithPatrons(x, y, z, presetIds = ['kahkaha_dayi', 'gozluklu_abi'], hasTavla = false) {

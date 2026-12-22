@@ -67,9 +67,10 @@ class AppManager {
     this.aiEnabled = false;
     this.currentAdvice = null;
 
-    // Multiplayer State
-    this.selectedCreateAvatar = 'dayi';
-    this.selectedJoinAvatar = 'hayrettin';
+    // Multiplayer & Solo Avatar State
+    const savedAvatar = typeof localStorage !== 'undefined' ? localStorage.getItem('vr52_avatar') : null;
+    this.selectedCreateAvatar = savedAvatar || 'inek_saban';
+    this.selectedJoinAvatar = savedAvatar || 'damat_ferit';
     this.selectedCreateGame = 'OKEY101';
     this.selectedCreateCount = 4;
 
@@ -196,6 +197,7 @@ class AppManager {
       viewJoinRoom: document.getElementById('view-join-room'),
       inputCreateName: document.getElementById('input-create-name'),
       inputCreatePassword: document.getElementById('input-create-password'),
+      avatarPickerSolo: document.getElementById('avatar-picker-solo'),
       avatarPickerCreate: document.getElementById('avatar-picker-create'),
       btnSubmitCreateRoom: document.getElementById('btn-submit-create-room'),
       btnCloseMpModal: document.getElementById('btn-close-mp-modal'),
@@ -1005,36 +1007,43 @@ class AppManager {
     });
   }
 
+  getAvatarObj(avatarId) {
+    return AVAILABLE_AVATARS.find((a) => a.id === avatarId) || AVAILABLE_AVATARS[0];
+  }
+
   renderAvatarPickers() {
-    const createPicker = (container, isCreate = true) => {
+    const createPicker = (container, mode = 'create') => {
       if (!container) return;
       container.innerHTML = '';
+      const activeId = mode === 'join' ? this.selectedJoinAvatar : this.selectedCreateAvatar;
       AVAILABLE_AVATARS.forEach((av) => {
         const card = document.createElement('div');
-        const isSelected = isCreate ? av.id === this.selectedCreateAvatar : av.id === this.selectedJoinAvatar;
+        const isSelected = av.id === activeId;
         card.className = `avatar-card ${isSelected ? 'selected' : ''}`;
         const imgHtml = av.image
-          ? `<img src="${av.image}" class="avatar-photo-thumb" alt="${av.name}" />`
+          ? `<img src="${av.image}" class="avatar-photo-thumb" alt="${escapeHtml(av.name)}" loading="lazy" />`
           : `<div class="avatar-icon">${av.icon}</div>`;
         card.innerHTML = `
           <div class="avatar-visual-wrapper">${imgHtml}</div>
           <div class="avatar-info">
-            <span class="avatar-name">${av.name}</span>
-            <span class="avatar-role">${av.role}</span>
+            <span class="avatar-name">${escapeHtml(av.name)}</span>
+            <span class="avatar-role">${escapeHtml(av.role)}</span>
           </div>
         `;
         card.onclick = () => {
           soundFx.playButtonClick();
-          if (isCreate) this.selectedCreateAvatar = av.id;
-          else this.selectedJoinAvatar = av.id;
-          createPicker(container, isCreate);
+          this.selectedCreateAvatar = av.id;
+          this.selectedJoinAvatar = av.id;
+          if (typeof localStorage !== 'undefined') localStorage.setItem('vr52_avatar', av.id);
+          this.renderAvatarPickers();
         };
         container.appendChild(card);
       });
     };
 
-    createPicker(this.dom.avatarPickerCreate, true);
-    createPicker(this.dom.avatarPickerJoin, false);
+    createPicker(this.dom.avatarPickerCreate, 'create');
+    createPicker(this.dom.avatarPickerJoin, 'join');
+    createPicker(this.dom.avatarPickerSolo, 'solo');
   }
 
   setupUIEventListeners() {
@@ -2403,13 +2412,16 @@ class AppManager {
       const slot = document.createElement('div');
 
       if (p) {
-        const avObj = AVAILABLE_AVATARS.find((a) => a.id === p.avatarId) || AVAILABLE_AVATARS[0];
+        const avObj = this.getAvatarObj(p.avatarId);
+        const avThumb = avObj.image
+          ? `<img src="${avObj.image}" class="lobby-avatar-thumb" alt="${escapeHtml(avObj.name)}" />`
+          : `<div class="slot-avatar">${avObj.icon}</div>`;
         slot.className = 'lobby-player-slot occupied';
         slot.innerHTML = `
-          <div class="slot-avatar">${avObj.icon}</div>
+          ${avThumb}
           <div class="slot-details">
-            <span class="slot-name">${p.name} ${p.isHost ? '⭐ (Kurucu)' : ''}</span>
-            <span class="slot-status">✓ Hazır (${avObj.name})</span>
+            <span class="slot-name">${escapeHtml(p.name)} ${p.isHost ? '⭐ (Kurucu)' : ''}</span>
+            <span class="slot-status">✓ Hazır (${escapeHtml(avObj.name)})</span>
           </div>
         `;
         if (networkManager.isHost && !p.isHost && p.clientId) {
@@ -2491,16 +2503,19 @@ class AppManager {
     }
 
     players.forEach((p) => {
-      const avObj = AVAILABLE_AVATARS.find((a) => a.id === p.avatarId) || AVAILABLE_AVATARS[0];
+      const avObj = this.getAvatarObj(p.avatarId);
+      const avThumb = avObj.image
+        ? `<img src="${avObj.image}" class="lobby-avatar-thumb" alt="${escapeHtml(avObj.name)}" />`
+        : `<span style="font-size:1.35rem;">${avObj.icon}</span>`;
       const row = document.createElement('div');
       row.className = 'room-player-row';
 
       const info = document.createElement('div');
       info.className = 'room-player-info';
       info.innerHTML = `
-        <span style="font-size:1.35rem;">${avObj.icon}</span>
+        ${avThumb}
         <div style="min-width:0;">
-          <div class="room-player-name">${p.name} ${p.isHost ? '👑' : ''}</div>
+          <div class="room-player-name">${escapeHtml(p.name)} ${p.isHost ? '👑' : ''}</div>
           <div class="room-player-seat">Koltuk ${(p.seatIndex ?? p.seat ?? 0) + 1}${p.isHost ? ' • Masa Sahibi' : ''}</div>
         </div>
       `;
@@ -2559,21 +2574,33 @@ class AppManager {
   }
 
   getActiveSeatedPlayers(count = 4) {
-    const defaultBots = [
-      { name: 'Ahmet Dayı', avatarId: 'dayi' },
-      { name: 'Hayrettin Abi', avatarId: 'hayrettin' },
-      { name: 'Serdar Bey', avatarId: 'serdar' },
-      { name: 'Ayşe Hanım', avatarId: 'ayse' },
+    const myAvatarId = this.selectedCreateAvatar || 'inek_saban';
+    const starIds = [
+      'inek_saban',
+      'tulum_hayri',
+      'damat_ferit',
+      'guduk_necmi',
+      'mahmut_hoca',
+      'badi_ekrem',
+      'hafize_ana',
+      'turist_omer',
     ];
+    const defaultBots = starIds
+      .filter((id) => id !== myAvatarId)
+      .map((id) => {
+        const av = this.getAvatarObj(id);
+        return { name: av.name, avatarId: av.id };
+      });
 
     const result = [];
+    let botCursor = 0;
     for (let i = 0; i < count; i++) {
       if (networkManager.isConnected && networkManager.roomPlayers) {
         const mpPlayer = networkManager.roomPlayers.find((p) => (p.seatIndex ?? p.seat) === i);
         if (mpPlayer) {
           result.push({
             name: mpPlayer.name,
-            avatarId: mpPlayer.avatarId || 'dayi',
+            avatarId: mpPlayer.avatarId || 'inek_saban',
             isBot: false,
             clientId: mpPlayer.clientId,
             isLocal: i === networkManager.localPlayerId,
@@ -2581,7 +2608,7 @@ class AppManager {
           continue;
         }
         // Empty multiplayer seat -> Bot
-        const bot = defaultBots[i % defaultBots.length];
+        const bot = defaultBots[botCursor++ % defaultBots.length];
         result.push({
           name: `${bot.name} (Bot)`,
           avatarId: bot.avatarId,
@@ -2594,12 +2621,12 @@ class AppManager {
       if (i === 0) {
         result.push({
           name: this.currentUser?.name || localStorage.getItem('vr52_guest_name') || 'Siz',
-          avatarId: this.selectedCreateAvatar || 'dayi',
+          avatarId: myAvatarId,
           isBot: false,
           isLocal: true,
         });
       } else {
-        const bot = defaultBots[(i - 1) % defaultBots.length];
+        const bot = defaultBots[botCursor++ % defaultBots.length];
         result.push({
           name: bot.name,
           avatarId: bot.avatarId,
@@ -2692,6 +2719,14 @@ class AppManager {
       return `<span class="m-stage-card-pill ${m.isRed ? 'red' : 'black'}">${getSuitSvg(m.suitId, 'm-stage-pill-svg')}${escapeHtml(m.suitName)} ${escapeHtml(m.court || m.rank)}</span>`;
     };
 
+    const seatAvatarHtml = (engineSeat, dotCls = 'seat-0') => {
+      const p = players[engineSeat];
+      const avObj = this.getAvatarObj(p?.avatarId || this.selectedCreateAvatar);
+      return avObj?.image
+        ? `<img class="m-slot-avatar ${dotCls}" src="${avObj.image}" alt="" />`
+        : `<span class="m-slot-dot ${dotCls}"></span>`;
+    };
+
     const toggleLabel = this.mobileStageCollapsed ? '▴ Göster' : '▾ Gizle';
 
     if (this.currentGameType === 'BATAK') {
@@ -2720,7 +2755,7 @@ class AppManager {
           : lastPlay.isLead
             ? '<span class="m-stage-tag lead">YER AÇTI</span>'
             : '';
-        headlineHtml = `<span class="m-slot-dot ${seatMeta.dotCls}"></span><strong>${actorTxt}</strong> attı ${cardPillHtml(lastPlay.card)} ${tagHtml}`;
+        headlineHtml = `${seatAvatarHtml(lastPlay.playerIndex, seatMeta.dotCls)}<strong>${actorTxt}</strong> attı ${cardPillHtml(lastPlay.card)} ${tagHtml}`;
       } else {
         const turnSeat = this.gameEngine.currentTurn;
         const tName = cleanName(turnSeat);
@@ -2799,7 +2834,7 @@ class AppManager {
           return `
             <div class="m-stage-slot${isTurnNow ? ' turn-seat' : ''}">
               <div class="m-slot-head">
-                <span class="m-slot-dot ${seatMeta.dotCls}"></span>
+                ${seatAvatarHtml(engineSeat, seatMeta.dotCls)}
                 <span class="m-slot-name" title="${escapeHtml(pName)}">${escapeHtml(pName)}</span>
                 <span class="m-slot-pos">${seatMeta.vSeat === 0 ? '' : seatMeta.posLabel}</span>
               </div>
@@ -2835,13 +2870,13 @@ class AppManager {
           const pName = cleanName(lastPlay.playerIndex, lastPlay.playerName);
           const actorTxt = seatMeta.vSeat === 0 ? 'Siz' : `${escapeHtml(pName)} (${seatMeta.posLabel})`;
           if (lastPlay.type === 'jack_pisti') {
-            headlineHtml = `<span class="m-slot-dot ${seatMeta.dotCls}"></span>🔥 <strong>${actorTxt}</strong> ÇİFT PİŞTİ! ${cardPillHtml(lastPlay.card)} <span class="m-stage-tag pisti">+20P</span>`;
+            headlineHtml = `${seatAvatarHtml(lastPlay.playerIndex, seatMeta.dotCls)}🔥 <strong>${actorTxt}</strong> ÇİFT PİŞTİ! ${cardPillHtml(lastPlay.card)} <span class="m-stage-tag pisti">+20P</span>`;
           } else if (lastPlay.type === 'pisti') {
-            headlineHtml = `<span class="m-slot-dot ${seatMeta.dotCls}"></span>⚡ <strong>${actorTxt}</strong> PİŞTİ! ${cardPillHtml(lastPlay.card)} <span class="m-stage-tag pisti">+10P</span>`;
+            headlineHtml = `${seatAvatarHtml(lastPlay.playerIndex, seatMeta.dotCls)}⚡ <strong>${actorTxt}</strong> PİŞTİ! ${cardPillHtml(lastPlay.card)} <span class="m-stage-tag pisti">+10P</span>`;
           } else if (lastPlay.type === 'capture') {
-            headlineHtml = `<span class="m-slot-dot ${seatMeta.dotCls}"></span>📥 <strong>${actorTxt}</strong> ${lastPlay.capturedCount || 0} kartı aldı ${cardPillHtml(lastPlay.card)}`;
+            headlineHtml = `${seatAvatarHtml(lastPlay.playerIndex, seatMeta.dotCls)}📥 <strong>${actorTxt}</strong> ${lastPlay.capturedCount || 0} kartı aldı ${cardPillHtml(lastPlay.card)}`;
           } else {
-            headlineHtml = `<span class="m-slot-dot ${seatMeta.dotCls}"></span><strong>${actorTxt}</strong> attı ${cardPillHtml(lastPlay.card)}`;
+            headlineHtml = `${seatAvatarHtml(lastPlay.playerIndex, seatMeta.dotCls)}<strong>${actorTxt}</strong> attı ${cardPillHtml(lastPlay.card)}`;
           }
         }
       } else {
@@ -2862,7 +2897,9 @@ class AppManager {
         const ownerLabel = hasOwner
           ? `${cleanName(topEntry.playerIndex)} (${this.getMobileSeatLabel(topEntry.playerIndex, total).posLabel})`
           : 'Masada Açılan';
-        const ownerDot = hasOwner ? this.getMobileSeatLabel(topEntry.playerIndex, total).dotCls : 'seat-open';
+        const ownerVisual = hasOwner
+          ? seatAvatarHtml(topEntry.playerIndex, this.getMobileSeatLabel(topEntry.playerIndex, total).dotCls)
+          : '<span class="m-slot-dot seat-open"></span>';
         const popCls = isNewPlay && lastPlay?.type !== 'capture' && lastPlay?.type !== 'pisti' && lastPlay?.type !== 'jack_pisti' ? ' pop' : '';
         spotlightHtml = `
           <div class="m-pisti-spotlight">
@@ -2877,7 +2914,7 @@ class AppManager {
               </div>
             </div>
             <div class="m-pisti-detail">
-              <div class="m-pisti-owner"><span class="m-slot-dot ${ownerDot}"></span><span>${escapeHtml(ownerLabel)}</span></div>
+              <div class="m-pisti-owner">${ownerVisual}<span>${escapeHtml(ownerLabel)}</span></div>
               <div class="m-pisti-card-title ${meta.isRed ? 'red' : 'black'}">${escapeHtml(meta.suitName)} ${escapeHtml(meta.court || meta.rank)}</div>
               <div class="m-pisti-badges">
                 <span class="m-stage-tag lead">Yerde ${tableCards.length} Kart</span>
@@ -2912,7 +2949,7 @@ class AppManager {
               </div>
             </div>
             <div class="m-pisti-detail">
-              <div class="m-pisti-owner"><span class="m-slot-dot ${seatMeta.dotCls}"></span><span>${escapeHtml(pName)}</span></div>
+              <div class="m-pisti-owner">${seatAvatarHtml(lastPlay.playerIndex, seatMeta.dotCls)}<span>${escapeHtml(pName)}</span></div>
               <div class="m-pisti-card-title ${meta.isRed ? 'red' : 'black'}">${escapeHtml(meta.suitName)} ${escapeHtml(meta.court || meta.rank)}</div>
               <div class="m-pisti-badges">
                 <span class="m-stage-tag ${isPistiHit ? 'pisti' : 'capture'}">${evtText}</span>
@@ -2937,6 +2974,9 @@ class AppManager {
           const isOpen = item.type === 'table_open';
           const seatMeta = isOpen ? { dotCls: 'seat-open', vSeat: -1 } : this.getMobileSeatLabel(item.playerIndex, total);
           const who = isOpen ? 'Açılan' : cleanName(item.playerIndex, item.playerName);
+          const visual = isOpen
+            ? '<span class="m-slot-dot seat-open"></span>'
+            : seatAvatarHtml(item.playerIndex, seatMeta.dotCls);
           const tag =
             item.type === 'jack_pisti'
               ? '<span class="m-hist-tag pisti">🔥+20</span>'
@@ -2949,7 +2989,7 @@ class AppManager {
                     : '';
           return `
             <div class="m-pisti-hist-item${idx === 0 ? ' latest' : ''}">
-              <div class="m-hist-player"><span class="m-slot-dot ${seatMeta.dotCls}"></span><span>${escapeHtml(who)}</span></div>
+              <div class="m-hist-player">${visual}<span>${escapeHtml(who)}</span></div>
               <div class="m-hist-card ${m.isRed ? 'red' : 'black'}">
                 ${getSuitSvg(m.suitId, 'm-hist-svg')}
                 <span>${escapeHtml(m.rank)}</span>
@@ -5344,7 +5384,14 @@ class AppManager {
       const hasAI = this.hasAIAccess();
       if (this.dom.authUserName) this.dom.authUserName.textContent = this.currentUser?.name || 'Oyuncu';
       if (this.dom.authUserEmailDisplay) this.dom.authUserEmailDisplay.textContent = this.currentUser?.email || '';
-      if (this.dom.authAvatarIcon) this.dom.authAvatarIcon.textContent = isAdmin ? '👑' : hasAI ? '🤖' : '👤';
+      if (this.dom.authAvatarIcon) {
+        const avObj = this.getAvatarObj(this.currentUser?.avatarId || this.selectedCreateAvatar);
+        if (avObj?.image) {
+          this.dom.authAvatarIcon.innerHTML = `<img src="${avObj.image}" class="auth-avatar-photo" alt="${escapeHtml(avObj.name)}" />`;
+        } else {
+          this.dom.authAvatarIcon.textContent = isAdmin ? '👑' : hasAI ? '🤖' : '👤';
+        }
+      }
       if (this.dom.authVipBadge) this.dom.authVipBadge.style.display = isAdmin ? 'inline-block' : 'none';
       if (this.dom.authAiGrantedBadge) this.dom.authAiGrantedBadge.style.display = !isAdmin && hasAI ? 'inline-block' : 'none';
       if (this.dom.authRegularBadge) this.dom.authRegularBadge.style.display = !isAdmin && !hasAI ? 'inline-block' : 'none';

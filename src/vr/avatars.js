@@ -2,6 +2,134 @@ import * as THREE from 'three';
 
 export const AVAILABLE_AVATARS = [
   {
+    id: 'inek_saban',
+    name: 'İnek Şaban',
+    image: './assets/avatar_inek_saban.jpg',
+    icon: '😄',
+    role: 'Kemal Sunal • Hababam Sınıfı',
+    desc: 'Efsane gülüşü, saf kalbi ve bitmeyen şansıyla masanın en sevilen yıldızı.',
+  },
+  {
+    id: 'tulum_hayri',
+    name: 'Tulum Hayri',
+    image: './assets/avatar_tulum_hayri.jpg',
+    icon: '🎭',
+    role: 'Cem Gürdap • Hababam Sınıfı',
+    desc: 'Neşeli halleri, kalın ceketi ve samimi muhabbetiyle masanın vazgeçilmezi.',
+  },
+  {
+    id: 'damat_ferit',
+    name: 'Damat Ferit',
+    image: './assets/avatar_damat_ferit.jpg',
+    icon: '🌟',
+    role: 'Tarık Akan • Hababam Sınıfı',
+    desc: 'Yakışıklılığı, karizmatik duruşu ve centilmen oyun tarzıyla masanın jönü.',
+  },
+  {
+    id: 'guduk_necmi',
+    name: 'Güdük Necmi',
+    image: './assets/avatar_guduk_necmi.jpg',
+    icon: '🃏',
+    role: 'Halit Akçatepe • Hababam Sınıfı',
+    desc: 'Kurnaz planları, muzip bakışları ve usta hamleleriyle herkesi şaşırtan efsane.',
+  },
+  {
+    id: 'domdom_ali',
+    name: 'Domdom Ali',
+    image: './assets/avatar_domdom_ali.jpg',
+    icon: '💪',
+    role: 'Feridun Şavlı • Hababam Sınıfı',
+    desc: 'Sınıfın heybetli ve yürekli delikanlısı, masada dobra oyunun temsilcisi.',
+  },
+  {
+    id: 'mahmut_hoca',
+    name: 'Mahmut Hoca',
+    image: './assets/avatar_mahmut_hoca.jpg',
+    icon: '🎓',
+    role: 'Münir Özkul • Kel Mahmut',
+    desc: 'Okul dört duvar değildir; disiplinli, adaletli ve babacan tavrıyla masanın hocası.',
+  },
+  {
+    id: 'badi_ekrem',
+    name: 'Badi Ekrem',
+    image: './assets/avatar_badi_ekrem.jpg',
+    icon: '🧢',
+    role: 'Şener Şen • Beden Eğitimi',
+    desc: 'Kasketi, kahkahası ve bitmek bilmeyen iddialarıyla kıraathanenin enerjisi.',
+  },
+  {
+    id: 'hafize_ana',
+    name: 'Hafize Ana',
+    image: './assets/avatar_hafize_ana.jpg',
+    icon: '🔔',
+    role: 'Adile Naşit • Okulun Gülen Yüzü',
+    desc: 'Sıcacık gülüşü, tatlı sözleri ve anaç kalbiyle herkesin moral kaynağı.',
+  },
+  {
+    id: 'turist_omer',
+    name: 'Turist Ömer',
+    image: './assets/avatar_turist_omer.jpg',
+    icon: '🎩',
+    role: 'Sadri Alışık • Yeşilçam Efsanesi',
+    desc: 'Selamı, nüktedan sözleri ve gönlü zengin duruşuyla İstanbul beyefendisi.',
+  },
+  {
+    id: 'cuneyt_arkin',
+    name: 'Cüneyt Arkın',
+    image: './assets/avatar_cuneyt_arkin.jpg',
+    icon: '⚔️',
+    role: 'Malkoçoğlu • Yeşilçam Kahramanı',
+    desc: 'Keskin bakışları, cesareti ve efsanevi karizmasıyla yenilmez kahraman.',
+  },
+  {
+    id: 'turkan_soray',
+    name: 'Türkan Şoray',
+    image: './assets/avatar_turkan_soray.jpg',
+    icon: '👑',
+    role: "Yeşilçam'ın Sultanı",
+    desc: 'Zarafeti, unutulmaz bakışları ve asaletiyle masanın gerçek sultanı.',
+  },
+  {
+    id: 'kadir_inanir',
+    name: 'Kadir İnanır',
+    image: './assets/avatar_kadir_inanir.jpg',
+    icon: '🦁',
+    role: 'Selvi Boylum • Tatar Ramazan',
+    desc: 'Kararlılığı, ağırbaşlılığı ve heybetli bıyıklarıyla masanın sözü geçen ismi.',
+  },
+  {
+    id: 'ayse',
+    name: 'Ayşen Gruda',
+    image: './assets/avatar_aysen_gruda.jpg',
+    icon: '🍅',
+    role: 'Domates Güzeli • Yeşilçam Efsanesi',
+    desc: 'Hazırcevap esprileri, keskin hafızası ve eşsiz oyunculuğuyla masanın neşesi.',
+  },
+  {
+    id: 'zeki_alasya',
+    name: 'Zeki Alasya',
+    image: './assets/avatar_zeki_alasya.jpg',
+    icon: '😊',
+    role: 'Yeşilçam Komedi Ustası',
+    desc: 'Şapkası, tatlı dili ve zekice manevralarıyla herkesin keyifle oynadığı usta.',
+  },
+  {
+    id: 'hulusi_kentmen',
+    name: 'Hulusi Kentmen',
+    image: './assets/avatar_hulusi_kentmen.jpg',
+    icon: '🎖️',
+    role: "Yeşilçam'ın Tonton Babası",
+    desc: 'Pala bıyığı, babacan sesi ve yumuşacık yüreğiyle masanın en saygın büyüğü.',
+  },
+  {
+    id: 'ilyas_salman',
+    name: 'İlyas Salman',
+    image: './assets/avatar_ilyas_salman.jpg',
+    icon: '🎬',
+    role: 'Banker Bilo • Kibar Feyzo',
+    desc: 'İnce mizahı, gözlüğü ve içten halk adamı tavrıyla kıraathanenin ustası.',
+  },
+  {
     id: 'dayi',
     name: 'Recep Dayı',
     image: './assets/avatar_dayi.png',
@@ -20,7 +148,7 @@ export const AVAILABLE_AVATARS = [
   {
     id: 'serdar',
     name: 'Serdar Ortaç',
-    image: './assets/avatar_kaos_show.png',
+    image: './assets/avatar_serdar.jpg',
     icon: '🎵',
     role: 'Güler Yüzlü Pop Efsanesi & Kaos Konuğu',
     desc: 'Açık gri ceketi, sempatik gülüşü ve efsane şarkı mırıldanmalarıyla masanın neşesi.',
@@ -28,7 +156,7 @@ export const AVAILABLE_AVATARS = [
   {
     id: 'kahkaha_dayi',
     name: 'Kahkaha Dayı',
-    image: './assets/avatar_kaos_show.png',
+    image: './assets/avatar_kahkaha_dayi.jpg',
     icon: '😂',
     role: 'Kasketli, Sarı Şallı & Nargileli Fenomen',
     desc: 'Gri kasketi, açık mavi gömleği, sarı omzundaki şalı, meşhur kahkahası ve otantik nargilesiyle ortalığı yıkan fenomen.',
@@ -36,17 +164,10 @@ export const AVAILABLE_AVATARS = [
   {
     id: 'gozluklu_abi',
     name: 'Mehmet Abi',
-    image: './assets/avatar_kaos_show.png',
+    image: './assets/avatar_gozluklu_abi.jpg',
     icon: '🕶️',
     role: 'Gözlüklü & Karizmatik Taktikçi',
     desc: 'Koyu gözlükleri, kirli sakalı ve soğukkanlı taş takibiyle masanın taktik ustası.',
-  },
-  {
-    id: 'ayse',
-    name: 'Ayşe Hanım',
-    icon: '👩',
-    role: 'İnci Küpeli & Keskin Hafızalı Stratejist',
-    desc: 'Zümrüt yeşili elbisesi, inci küpeleri ve kusursuz taş sayma yeteneğiyle yenilmez taktikçi.',
   },
 ];
 
@@ -711,10 +832,101 @@ export function createOttomanNargile(scale = 1.0) {
 // ANATOMICAL REALISTIC AVATAR BUILDER CLASS
 // =========================================================================
 export class AvatarBuilder {
-  createAvatarById(avatarId = 'dayi') {
+  createAvatarById(avatarId = 'inek_saban') {
     switch (avatarId) {
+      case 'inek_saban':
+        return this.createCharacterPreset({
+          skinHex: 0xd8a072, hairHex: 0x181412, irisHex: 0x3b2416,
+          outerHex: '#5a6a7e', innerHex: '#e2e8f0', hasJacket: true,
+          hairStyle: 'dayi_hair', stacheType: 'none', isSmiling: true, prop: 'tea',
+        });
+      case 'tulum_hayri':
+        return this.createCharacterPreset({
+          skinHex: 0xd9a278, hairHex: 0x221814, irisHex: 0x3d2618,
+          outerHex: '#a38d72', innerHex: '#f1f5f9', hasJacket: true,
+          hairStyle: 'hayrettin_wavy', stacheType: 'none', isSmiling: true, prop: 'tea',
+        });
+      case 'damat_ferit':
+        return this.createCharacterPreset({
+          skinHex: 0xe0aa7e, hairHex: 0x3b2c20, irisHex: 0x3d2a1c,
+          outerHex: '#1f2937', innerHex: '#cbd5e1', hasJacket: true,
+          hairStyle: 'retro_wave', stacheType: 'none', isSmiling: true, prop: 'coffee',
+        });
+      case 'guduk_necmi':
+        return this.createCharacterPreset({
+          skinHex: 0xdba67c, hairHex: 0x6b7280, irisHex: 0x432a18,
+          outerHex: '#3b82f6', innerHex: '#f8fafc', hasJacket: true,
+          hairStyle: 'serdar_crop', stacheType: 'none', isSmiling: true, prop: 'tea',
+        });
+      case 'domdom_ali':
+        return this.createCharacterPreset({
+          skinHex: 0xd69a6c, hairHex: 0x1f1916, irisHex: 0x3d2314,
+          outerHex: '#334155', innerHex: '#d6d3d1', hasJacket: false,
+          hairStyle: 'serdar_crop', stacheType: 'none', isSmiling: true, prop: 'tea',
+        });
+      case 'mahmut_hoca':
+        return this.createCharacterPreset({
+          skinHex: 0xd29c74, hairHex: 0x737373, irisHex: 0x422a1b,
+          outerHex: '#5c4033', innerHex: '#f8fafc', hasJacket: true,
+          hairStyle: 'silver_classic', stacheType: 'none', hasWrinkles: true, eyeglasses: false, prop: 'tea',
+        });
+      case 'badi_ekrem':
+        return this.createCharacterPreset({
+          skinHex: 0xcf9468, hairHex: 0x3f3730, irisHex: 0x3d2314,
+          outerHex: '#1e3a5f', innerHex: '#e5e7eb', hasJacket: true,
+          hairStyle: 'kasket_kahkaha', stacheType: 'classic_stache', eyeglasses: true, isSmiling: true, prop: 'tea',
+        });
+      case 'hafize_ana':
+        return this.createCharacterPreset({
+          skinHex: 0xebbfa0, hairHex: 0x443933, irisHex: 0x4a2e18,
+          outerHex: '#7c2d12', innerHex: '#fef3c7', hasJacket: false, isFemale: true,
+          hairStyle: 'warm_bun', stacheType: 'none', hasEarrings: true, isSmiling: true, prop: 'tea',
+        });
+      case 'turist_omer':
+        return this.createCharacterPreset({
+          skinHex: 0xd8a378, hairHex: 0x1c1714, irisHex: 0x362216,
+          outerHex: '#3f3f46', innerHex: '#f8fafc', hasJacket: true,
+          hairStyle: 'turist_hat', stacheType: 'classic_stache', isSmiling: true, prop: 'coffee',
+        });
+      case 'cuneyt_arkin':
+        return this.createCharacterPreset({
+          skinHex: 0xd9a176, hairHex: 0x181512, irisHex: 0x2c4a52,
+          outerHex: '#111827', innerHex: '#e2e8f0', hasJacket: true,
+          hairStyle: 'retro_wave', stacheType: 'none', prop: 'coffee',
+        });
+      case 'turkan_soray':
+        return this.createCharacterPreset({
+          skinHex: 0xf1c7ab, hairHex: 0x120d0a, irisHex: 0x2f1b0e,
+          outerHex: '#7f1d1d', innerHex: '#450a0a', hasJacket: true, isFemale: true,
+          hairStyle: 'glam_waves', stacheType: 'none', hasEarrings: true, isSmiling: true, prop: 'coffee',
+        });
+      case 'kadir_inanir':
+        return this.createCharacterPreset({
+          skinHex: 0xcc9164, hairHex: 0x2c2520, irisHex: 0x3d2a1a,
+          outerHex: '#475569', innerHex: '#f8fafc', hasJacket: true,
+          hairStyle: 'retro_wave', stacheType: 'classic_stache', prop: 'tea',
+        });
+      case 'zeki_alasya':
+        return this.createCharacterPreset({
+          skinHex: 0xe0aa82, hairHex: 0x3a322c, irisHex: 0x452d1a,
+          outerHex: '#166534', innerHex: '#e0f2fe', hasJacket: true,
+          hairStyle: 'kasket_kahkaha', stacheType: 'none', isSmiling: true, prop: 'tea',
+        });
+      case 'hulusi_kentmen':
+        return this.createCharacterPreset({
+          skinHex: 0xd8a378, hairHex: 0xe5e7eb, irisHex: 0x422b1a,
+          outerHex: '#4b5563', innerHex: '#fefce8', hasJacket: true,
+          hairStyle: 'silver_classic', stacheType: 'walrus_white', hasWrinkles: true, prop: 'coffee',
+        });
+      case 'ilyas_salman':
+        return this.createCharacterPreset({
+          skinHex: 0xd89f72, hairHex: 0x52525b, irisHex: 0x3d2314,
+          outerHex: '#1e293b', innerHex: '#334155', hasJacket: true,
+          hairStyle: 'serdar_crop', stacheType: 'none', eyeglasses: true, isSmiling: true, prop: 'tea',
+        });
       case 'dayi':
       case 'kasketli':
+      case 'beyefendi':
         return this.createRecepDayi();
       case 'hayrettin':
       case 'ekoseli':
@@ -729,10 +941,72 @@ export class AvatarBuilder {
       case 'ali':
         return this.createGozlukluAbi();
       case 'ayse':
+      case 'aysen_gruda':
         return this.createAyseHanim();
       default:
         return this.createRecepDayi();
     }
+  }
+
+  createCharacterPreset(spec = {}) {
+    const {
+      skinHex = 0xd8a072,
+      hairHex = 0x18181b,
+      irisHex = 0x3d2314,
+      outerHex = '#334155',
+      innerHex = '#f8fafc',
+      hasJacket = true,
+      isFemale = false,
+      hairStyle = 'serdar_crop',
+      stacheType = 'none',
+      sunglasses = false,
+      eyeglasses = false,
+      hasEarrings = false,
+      hasWrinkles = false,
+      isSmiling = false,
+      prop = 'tea',
+    } = spec;
+
+    const group = new THREE.Group();
+    const outerMat = new THREE.MeshStandardMaterial({
+      map: textureGen.getFabricWeaveTexture(outerHex),
+      roughness: isFemale ? 0.62 : 0.72,
+      metalness: isFemale ? 0.05 : 0.02,
+    });
+    const innerMat = new THREE.MeshStandardMaterial({
+      color: new THREE.Color(innerHex),
+      roughness: 0.68,
+    });
+
+    this.createAnatomicalTorso(group, outerMat, innerMat, hasJacket, isFemale);
+
+    const headGroup = this.buildRealisticHead({
+      skinHex,
+      hairHex,
+      eyeIrisHex: irisHex,
+      isFemale,
+      stacheType,
+      hairStyle,
+      sunglasses,
+      eyeglasses,
+      hasEarrings,
+      hasWrinkles,
+      isSmiling,
+    });
+    group.add(headGroup);
+
+    const skinMat = this.makeSkinMat(skinHex, isFemale);
+    this.addArmsWithProp(group, outerMat, skinMat, prop);
+    this.addSeatedLegsAndChair(group);
+
+    group.userData = {
+      head: headGroup,
+      eyelids: headGroup.userData.eyelids,
+      mouth: headGroup.userData.mouth,
+      baseRotY: 0,
+      animOffset: Math.random() * 10,
+    };
+    return group;
   }
 
   makeSkinMat(skinHex, isFemale = false) {
@@ -756,6 +1030,7 @@ export class AvatarBuilder {
       stacheType = 'none',
       hairStyle = 'dayi_hair',
       sunglasses = false,
+      eyeglasses = false,
       hasEarrings = false,
       hasWrinkles = false,
       isSmiling = false,
@@ -971,6 +1246,25 @@ export class AvatarBuilder {
       kStache.rotation.z = Math.PI / 2;
       kStache.position.set(0, -0.032, 0.107);
       headGroup.add(kStache);
+    } else if (stacheType === 'classic_stache') {
+      const cMat = new THREE.MeshStandardMaterial({ color: hairHex, roughness: 0.92 });
+      const cStache = new THREE.Mesh(new THREE.CapsuleGeometry(0.0085, 0.042, 6, 10), cMat);
+      cStache.rotation.z = Math.PI / 2;
+      cStache.position.set(0, -0.032, 0.106);
+      headGroup.add(cStache);
+    } else if (stacheType === 'walrus_white') {
+      const wMat = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.95 });
+      const leftW = new THREE.Mesh(new THREE.CapsuleGeometry(0.012, 0.038, 6, 10), wMat);
+      leftW.rotation.z = 1.05;
+      leftW.rotation.y = 0.25;
+      leftW.position.set(-0.025, -0.032, 0.107);
+      headGroup.add(leftW);
+
+      const rightW = new THREE.Mesh(new THREE.CapsuleGeometry(0.012, 0.038, 6, 10), wMat);
+      rightW.rotation.z = -1.05;
+      rightW.rotation.y = -0.25;
+      rightW.position.set(0.025, -0.032, 0.107);
+      headGroup.add(rightW);
     } else if (stacheType === 'stubble') {
       const stubbleMat = new THREE.MeshStandardMaterial({
         color: hairHex,
@@ -983,7 +1277,7 @@ export class AvatarBuilder {
       headGroup.add(stubble);
     }
 
-    // 8. Sunglasses
+    // 8. Sunglasses / Wire-frame Eyeglasses
     if (sunglasses) {
       const darkGlassMat = new THREE.MeshStandardMaterial({
         color: 0x111827,
@@ -1007,6 +1301,28 @@ export class AvatarBuilder {
       const sBridge = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.005, 0.006), fMat);
       sBridge.position.set(0, 0.030, 0.112);
       headGroup.add(sBridge);
+    } else if (eyeglasses) {
+      const rimMat = new THREE.MeshStandardMaterial({ color: 0x1f2937, metalness: 0.65, roughness: 0.25 });
+      const clearLensMat = new THREE.MeshStandardMaterial({
+        color: 0xe0f2fe,
+        roughness: 0.08,
+        metalness: 0.15,
+        opacity: 0.22,
+        transparent: true,
+        depthWrite: false,
+      });
+      [-0.036, 0.036].forEach((gx) => {
+        const rim = new THREE.Mesh(new THREE.TorusGeometry(0.021, 0.0028, 8, 18), rimMat);
+        rim.position.set(gx, 0.027, 0.112);
+        headGroup.add(rim);
+
+        const lens = new THREE.Mesh(new THREE.CircleGeometry(0.0195, 16), clearLensMat);
+        lens.position.set(gx, 0.027, 0.112);
+        headGroup.add(lens);
+      });
+      const eBridge = new THREE.Mesh(new THREE.BoxGeometry(0.030, 0.0032, 0.0032), rimMat);
+      eBridge.position.set(0, 0.028, 0.112);
+      headGroup.add(eBridge);
     }
 
     // 9. Hair Styles
@@ -1040,6 +1356,48 @@ export class AvatarBuilder {
       );
       sHair.position.set(0, 0.036, -0.008);
       headGroup.add(sHair);
+    } else if (hairStyle === 'silver_classic') {
+      const sideCrown = new THREE.Mesh(
+        new THREE.SphereGeometry(0.111, 20, 16, 0, Math.PI * 2, 0, Math.PI / 2.15),
+        hairMat
+      );
+      sideCrown.position.set(0, 0.042, -0.018);
+      headGroup.add(sideCrown);
+      [-0.098, 0.098].forEach((tx) => {
+        const temple = new THREE.Mesh(new THREE.CapsuleGeometry(0.016, 0.055, 6, 8), hairMat);
+        temple.position.set(tx, 0.035, -0.006);
+        headGroup.add(temple);
+      });
+    } else if (hairStyle === 'retro_wave') {
+      const crown = new THREE.Mesh(
+        new THREE.SphereGeometry(0.116, 20, 16, 0, Math.PI * 2, 0, Math.PI / 1.65),
+        hairMat
+      );
+      crown.scale.set(1.02, 1.04, 1.06);
+      crown.position.set(0, 0.042, -0.006);
+      headGroup.add(crown);
+      const quiff = new THREE.Mesh(new THREE.CapsuleGeometry(0.022, 0.095, 6, 10), hairMat);
+      quiff.rotation.z = Math.PI / 2 - 0.14;
+      quiff.position.set(0.005, 0.116, 0.062);
+      headGroup.add(quiff);
+    } else if (hairStyle === 'turist_hat') {
+      const baseHair = new THREE.Mesh(
+        new THREE.SphereGeometry(0.111, 18, 14, 0, Math.PI * 2, 0, Math.PI / 1.9),
+        hairMat
+      );
+      baseHair.position.set(0, 0.032, -0.012);
+      headGroup.add(baseHair);
+      const hatMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.85 });
+      const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.148, 0.150, 0.010, 24), hatMat);
+      brim.position.set(0, 0.088, 0.004);
+      brim.rotation.z = -0.10;
+      brim.rotation.x = 0.08;
+      headGroup.add(brim);
+      const hatTop = new THREE.Mesh(new THREE.CylinderGeometry(0.105, 0.112, 0.068, 22), hatMat);
+      hatTop.position.set(0.006, 0.122, 0.0);
+      hatTop.rotation.z = -0.10;
+      hatTop.rotation.x = 0.08;
+      headGroup.add(hatTop);
     } else if (hairStyle === 'kasket_kahkaha') {
       const capTex = textureGen.getTweedCapTexture();
       const capMat = new THREE.MeshStandardMaterial({ map: capTex, roughness: 0.85 });
@@ -1058,6 +1416,28 @@ export class AvatarBuilder {
       visor.rotation.y = -Math.PI / 2;
       visor.rotation.x = 0.28;
       headGroup.add(visor);
+    } else if (hairStyle === 'glam_waves') {
+      const hairCrown = new THREE.Mesh(
+        new THREE.SphereGeometry(0.120, 22, 18, 0, Math.PI * 2, 0, Math.PI / 1.55),
+        hairMat
+      );
+      hairCrown.position.set(0, 0.036, -0.010);
+      headGroup.add(hairCrown);
+      [-0.106, 0.106].forEach((hx) => {
+        const wave = new THREE.Mesh(new THREE.CapsuleGeometry(0.030, 0.25, 6, 10), hairMat);
+        wave.position.set(hx, -0.075, 0.014);
+        headGroup.add(wave);
+      });
+    } else if (hairStyle === 'warm_bun') {
+      const hairCrown = new THREE.Mesh(
+        new THREE.SphereGeometry(0.114, 20, 16, 0, Math.PI * 2, 0, Math.PI / 1.72),
+        hairMat
+      );
+      hairCrown.position.set(0, 0.038, -0.010);
+      headGroup.add(hairCrown);
+      const bun = new THREE.Mesh(new THREE.SphereGeometry(0.048, 14, 14), hairMat);
+      bun.position.set(0, 0.118, -0.088);
+      headGroup.add(bun);
     } else if (hairStyle === 'long_brunette') {
       const hairCrown = new THREE.Mesh(
         new THREE.SphereGeometry(0.115, 20, 18, 0, Math.PI * 2, 0, Math.PI / 1.6),
