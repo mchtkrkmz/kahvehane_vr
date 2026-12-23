@@ -346,15 +346,27 @@ export class AIAdvisorEngine {
     let reason = '';
     let isPistiMove = false;
 
+    const visibleTablePoints = tableCards.reduce((sum, tc) => {
+      if (tc.faceUp === false) return sum;
+      const c = tc.card || tc;
+      if ((c.suit === 'D' || c.suit === 'DIAMONDS') && c.value === 10) return sum + 3;
+      if ((c.suit === 'C' || c.suit === 'CLUBS') && c.value === 2) return sum + 2;
+      if (c.value === 14 || c.value === 1 || c.value === 11) return sum + 1;
+      return sum;
+    }, 0);
+
     if (topCard && matchingCard) {
       recommendedCard = matchingCard;
       isPistiMove = tableCards.length === 1;
-      reason = isPistiMove
-        ? `🔥 **PİŞTİ FIRSATI (+10 PUAN)!** Yerdeki ${topCard.suitName} ${topCard.rank} ile elinizdeki ${matchingCard.suitName} ${matchingCard.rank}'i eşleştirin!`
-        : `⚡ **Yeri Toplayın!** Elinizdeki ${matchingCard.suitName} ${matchingCard.rank} yerdeki kartları almanızı sağlar.`;
-    } else if (tableCards.length >= 3 && jacks.length > 0) {
+      const isJackPistiMove = isPistiMove && topCard.rank === 'J' && matchingCard.rank === 'J';
+      reason = isJackPistiMove
+        ? `🔥 **ÇİFT PİŞTİ FIRSATI (+20 PUAN)!** Yerdeki ${topCard.suitName} ${topCard.rank} ile elinizdeki ${matchingCard.suitName} ${matchingCard.rank}'i eşleştirin!`
+        : isPistiMove
+          ? `🔥 **PİŞTİ FIRSATI (+10 PUAN)!** Yerdeki ${topCard.suitName} ${topCard.rank} ile elinizdeki ${matchingCard.suitName} ${matchingCard.rank}'i eşleştirin!`
+          : `⚡ **Yeri Toplayın!** Elinizdeki ${matchingCard.suitName} ${matchingCard.rank} yerdeki kartları almanızı sağlar.`;
+    } else if (topCard && jacks.length > 0 && (tableCards.length >= 3 || visibleTablePoints >= 2)) {
       recommendedCard = jacks[0];
-      reason = `🧹 **Yeri Süpürün!** Yerde ${tableCards.length} kart birikti. Vale (${jacks[0].suitName} J) atarak tüm puanları toplayın!`;
+      reason = `🧹 **Yeri Süpürün!** Yerde ${tableCards.length} kart (${visibleTablePoints} görünür puan) birikti. Vale (${jacks[0].suitName} J) atarak tüm puanları toplayın!`;
     } else {
       // Safe discard: Pick lowest value non-point card, save Jacks and Aces
       const safePool = nonJacks.length > 0 ? nonJacks : hand;

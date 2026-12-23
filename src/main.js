@@ -466,6 +466,44 @@ class AppManager {
         } else {
           actionBar.style.display = 'none';
         }
+      } else if (this.currentGameType === 'PISTI' && this.gameEngine.gameState === 'ROUND_OVER') {
+        const pistiActions = [];
+        if (!this.isMultiplayerGuest()) {
+          pistiActions.push({
+            label: '▶️ Yeni Ele Başla',
+            cls: 'emerald',
+            onClick: () => {
+              this.hideActionPanel();
+              this.gameEngine?.startNewRound();
+            },
+          });
+        }
+        pistiActions.push({
+          label: '📋 Skor',
+          cls: 'primary',
+          onClick: () => {
+            this.dom.scoreboardPanel?.classList.remove('hidden');
+            this.renderScoreboard();
+          },
+        });
+        pistiActions.push({
+          label: '🚪 Ayrıl',
+          cls: 'danger',
+          onClick: () => this.leaveCurrentGame(true),
+        });
+        pistiActions.forEach((act) => {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = `m-act-btn ${act.cls}`.trim();
+          btn.textContent = act.label;
+          btn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            soundFx.playButtonClick();
+            act.onClick();
+          });
+          actionBar.appendChild(btn);
+        });
+        actionBar.style.display = 'flex';
       } else {
         actionBar.style.display = 'none';
       }
@@ -492,13 +530,17 @@ class AppManager {
         statusPill.textContent = `${phaseTxt}${extra}`;
       } else {
         const phaseTxt =
-          this.currentGameType === 'BATAK' && this.gameEngine.gameState === 'BIDDING'
-            ? '🔔 İhale'
-            : this.currentGameType === 'BATAK' && this.gameEngine.gameState === 'CHOOSE_TRUMP'
-              ? '👑 Koz'
-              : isMyTurn
-                ? '🟢 Sıranız'
-                : '⏳ Rakip';
+          this.gameEngine.gameState === 'DEALING'
+            ? '🃏 Dağıtılıyor'
+            : this.gameEngine.gameState === 'ROUND_OVER'
+              ? '🏁 El Bitti'
+              : this.currentGameType === 'BATAK' && this.gameEngine.gameState === 'BIDDING'
+                ? '🔔 İhale'
+                : this.currentGameType === 'BATAK' && this.gameEngine.gameState === 'CHOOSE_TRUMP'
+                  ? '👑 Koz'
+                  : isMyTurn
+                    ? '🟢 Sıranız'
+                    : '⏳ Rakip';
         statusPill.textContent = `${phaseTxt} • ${hand.length} Kart`;
       }
       toolbar.appendChild(statusPill);
@@ -2104,7 +2146,15 @@ class AppManager {
       }
     } else if (evt?.type === 'pile_captured' && this.currentGameType === 'PISTI') {
       const vCapturer = this.toVisualSeat(evt.playerIndex, this.getTotalPlayersCount());
+      const captureSeq = this.gameEngine?.playSeq;
       setTimeout(() => {
+        if (!this.gameEngine || this.currentGameType !== 'PISTI') return;
+        if (this.gameEngine.playSeq !== captureSeq || (this.gameEngine.tableCards?.length || 0) > 0) {
+          this._pistiCaptureHoldUntil = 0;
+          this._pistiCaptureHoldCards = null;
+          this.refreshCurrentGameViews();
+          return;
+        }
         this.scene.animateTrickCollection(vCapturer, () => {
           this._pistiCaptureHoldUntil = 0;
           this._pistiCaptureHoldCards = null;
@@ -2640,6 +2690,7 @@ class AppManager {
 
   resetActiveEngine() {
     if (this.gameEngine) {
+      this.gameEngine.clearTimers?.();
       this.gameEngine.gameState = 'IDLE';
       this.gameEngine.eventListeners = [];
       this.gameEngine = null;
@@ -2936,6 +2987,14 @@ class AppManager {
               ? '⚡ PİŞTİ (+10)'
               : `📥 ${lastPlay.capturedCount || 0} Kartı Aldı`;
         const matchedMeta = lastPlay.matchedCard ? getCardMeta(lastPlay.matchedCard) : null;
+        const nextTurnSub =
+          gs === 'DEALING'
+            ? "Yeni 4'er kart dağıtılıyor..."
+            : gs === 'ROUND_OVER' || gs === 'GAME_OVER'
+              ? 'El tamamlandı — skorlar güncellendi'
+              : this.gameEngine.currentTurn === mySeat
+                ? 'Masa boş — sıradaki kartı siz atın'
+                : `Masa boş — sıra ${escapeHtml(cleanName(this.gameEngine.currentTurn))} oyuncusunda`;
         spotlightHtml = `
           <div class="m-pisti-spotlight captured${isPistiHit ? ' pisti-hit' : ''}">
             <div class="m-pisti-big-card ${meta.isRed ? 'red' : 'black'}${isNewPlay ? ' pop' : ''}">
@@ -2955,7 +3014,7 @@ class AppManager {
                 <span class="m-stage-tag ${isPistiHit ? 'pisti' : 'capture'}">${evtText}</span>
                 ${matchedMeta ? `<span class="m-stage-tag lead">Aldığı: ${escapeHtml(matchedMeta.suitName)} ${escapeHtml(matchedMeta.court || matchedMeta.rank)}</span>` : ''}
               </div>
-              <div class="m-pisti-sub">Masa boş — sıradaki kart bekleniyor</div>
+              <div class="m-pisti-sub">${nextTurnSub}</div>
             </div>
           </div>
         `;
@@ -4988,7 +5047,55 @@ class AppManager {
       return;
     }
 
-    // Pişti / Okey / 101 Okey genel skor görünümü
+    if (this.currentGameType === 'PISTI') {
+      if (this.dom.scoreboardTitleText) this.dom.scoreboardTitleText.textContent = 'PİŞTİ YAZBOZ';
+      if (this.dom.scoreboardRoundBadge) {
+        this.dom.scoreboardRoundBadge.textContent = `El ${this.gameEngine.currentRound || 1} • Hedef ${this.gameEngine.targetScore || 101}`;
+      }
+      if (this.dom.scoreboardLiveBar) {
+        this.dom.scoreboardLiveBar.innerHTML = players
+          .map((pl) => {
+            const pCount = pl.pistis?.length || 0;
+            return `<span class="scoreboard-live-pill">${escapeHtml(shortName(pl.name))}: ${pl.captured?.length || 0} kart${pCount > 0 ? ` • ${pCount}⚡` : ''}</span>`;
+          })
+          .join('');
+      }
+      if (this.dom.scoreboardThead) {
+        this.dom.scoreboardThead.innerHTML = `<tr><th>El</th>${players
+          .map((pl) => `<th>${escapeHtml(shortName(pl.name))}</th>`)
+          .join('')}</tr>`;
+      }
+      const history = this.gameEngine.roundHistory || [];
+      if (this.dom.scoreboardTbody) {
+        if (history.length === 0) {
+          this.dom.scoreboardTbody.innerHTML = `<tr><td colspan="${players.length + 1}" style="color:#94a3b8; padding:10px;">Henüz tamamlanan el yok (${this.gameEngine.currentRound || 1}. el sürüyor)</td></tr>`;
+        } else {
+          this.dom.scoreboardTbody.innerHTML = history
+            .map((entry) => {
+              const cells = players
+                .map((_, idx) => {
+                  const rec = entry.scores?.[idx];
+                  const val = rec ? rec.roundScore : 0;
+                  const bolt = rec?.pistiCount > 0 ? '⚡' : '';
+                  const cls = val > 0 ? 'score-pos' : '';
+                  const txt = val > 0 ? `+${val}` : `${val}`;
+                  return `<td class="${cls}">${bolt}${txt}</td>`;
+                })
+                .join('');
+              return `<tr><td><strong>${entry.round}</strong></td>${cells}</tr>`;
+            })
+            .join('');
+        }
+      }
+      if (this.dom.scoreboardTfoot) {
+        this.dom.scoreboardTfoot.innerHTML = `<tr><td>TOPLAM</td>${players
+          .map((pl) => `<td>${pl.totalScore || 0}</td>`)
+          .join('')}</tr>`;
+      }
+      return;
+    }
+
+    // Okey / 101 Okey genel skor görünümü
     const titles = { PISTI: 'PİŞTİ SKOR', OKEY: 'KLASİK OKEY SKOR', OKEY101: '101 OKEY SKOR' };
     if (this.dom.scoreboardTitleText) this.dom.scoreboardTitleText.textContent = titles[this.currentGameType] || 'SKOR TABLOSU';
     if (this.dom.scoreboardRoundBadge) {
@@ -5005,7 +5112,7 @@ class AppManager {
       this.dom.scoreboardTbody.innerHTML = players
         .map((pl) => {
           const val = this.currentGameType === 'OKEY101' ? pl.totalPenalty || 0 : (pl.totalScore ?? pl.score ?? 0);
-          return `<tr><td>${pl.name}</td><td><strong>${val}</strong></td></tr>`;
+          return `<tr><td>${escapeHtml(pl.name)}</td><td><strong>${val}</strong></td></tr>`;
         })
         .join('');
     }
@@ -5053,7 +5160,11 @@ class AppManager {
       soundFx.playCardDeal();
       this.syncHostStateToGuests({ type: 'table_deal' });
     } else if (event === 'deal_complete') {
-      this.updatePistiHUD('Kartlar Dağıtıldı');
+      const isMyTurn = this.gameEngine.currentTurn === mySeat;
+      const turnName = this.gameEngine.players[this.gameEngine.currentTurn]?.name || 'Rakip';
+      this.updatePistiHUD(
+        isMyTurn ? '🃏 Kartlar Dağıtıldı — 🌟 SIRA SİZDE!' : `🃏 Kartlar Dağıtıldı — ${turnName} oynuyor...`
+      );
       this.scene.renderPlayerHand(myPlayer?.hand || []);
       this.scene.renderOpponentHands(this.toVisualArray(this.gameEngine.players));
       this.renderMobilePlayedStage();
@@ -5061,12 +5172,28 @@ class AppManager {
       this.syncHostStateToGuests({ type: 'deal_complete' });
     } else if (event === 'turn_changed') {
       const isMyTurn = data.currentTurn === mySeat;
-      this.updatePistiHUD(
-        isMyTurn ? '🌟 SIRA SİZDE! Kart atın.' : `${this.gameEngine.players[data.currentTurn]?.name || 'Rakip'} oynuyor...`
-      );
+      const turnName = this.gameEngine.players[data.currentTurn]?.name || 'Rakip';
+      const pistiPrefix = data.fromPisti
+        ? `⚡ ${data.isJackPisti ? 'ÇİFT PİŞTİ (+20)' : 'PİŞTİ (+10)'}! `
+        : '';
+      const isDealing = Boolean(data.dealing || this.gameEngine.gameState === 'DEALING');
+      const statusMsg = isDealing
+        ? `${pistiPrefix}🃏 Yeni kartlar dağıtılıyor... (Sıra: ${isMyTurn ? 'Sizde' : turnName})`
+        : data.fromPisti
+          ? `${pistiPrefix}— ${isMyTurn ? '🌟 SIRA SİZDE!' : `${turnName} oynuyor...`}`
+          : isMyTurn
+            ? '🌟 SIRA SİZDE! Kart atın.'
+            : `${turnName} oynuyor...`;
+      this.updatePistiHUD(statusMsg);
       this.renderMobilePlayedStage();
       this.updateAIAdvisor();
-      this.syncHostStateToGuests({ type: 'turn_changed', currentTurn: data.currentTurn });
+      this.syncHostStateToGuests({
+        type: 'turn_changed',
+        currentTurn: data.currentTurn,
+        dealing: isDealing,
+        fromPisti: Boolean(data.fromPisti),
+        isJackPisti: Boolean(data.isJackPisti),
+      });
     } else if (event === 'card_played') {
       const visualTableWithPlay = (this.gameEngine.tableCards || []).map((tc) => ({
         ...tc,
@@ -5115,10 +5242,32 @@ class AppManager {
       this.syncHostStateToGuests({ type: 'pisti_event', isJackPisti: data.isJackPisti });
     } else if (event === 'pile_captured') {
       const vCapturer = this.toVisualSeat(data.playerIndex, total);
+      const captureSeq = this.gameEngine?.playSeq;
       setTimeout(() => {
+        if (!this.gameEngine || this.currentGameType !== 'PISTI') return;
+        if (this.gameEngine.playSeq !== captureSeq || (this.gameEngine.tableCards?.length || 0) > 0) {
+          this._pistiCaptureHoldUntil = 0;
+          this._pistiCaptureHoldCards = null;
+          const curTable = (this.gameEngine.tableCards || []).map((tc) => ({
+            ...tc,
+            playerIndex: tc.playerIndex !== undefined ? this.toVisualSeat(tc.playerIndex, this.getTotalPlayersCount()) : undefined,
+          }));
+          this.scene.renderTableCards(curTable);
+          this.updatePistiHUD();
+          this.renderMobilePlayedStage();
+          this.updateAIAdvisor();
+          return;
+        }
         this.scene.animateTrickCollection(vCapturer, () => {
           this._pistiCaptureHoldUntil = 0;
           this._pistiCaptureHoldCards = null;
+          if (this.gameEngine && this.currentGameType === 'PISTI' && (this.gameEngine.tableCards?.length || 0) > 0) {
+            const curTable = (this.gameEngine.tableCards || []).map((tc) => ({
+              ...tc,
+              playerIndex: tc.playerIndex !== undefined ? this.toVisualSeat(tc.playerIndex, this.getTotalPlayersCount()) : undefined,
+            }));
+            this.scene.renderTableCards(curTable);
+          }
           this.updatePistiHUD();
           this.renderMobilePlayedStage();
           this.updateAIAdvisor();
@@ -5131,12 +5280,31 @@ class AppManager {
         isPisti: Boolean(data.isPisti),
       });
     } else if (event === 'round_ended') {
-      this.updatePistiHUD('El Bitti! Skorlar güncellendi.');
-      this.showRoundEndUI('Pişti Eli Tamamlandı — Skorlar Güncellendi');
+      this._pistiCaptureHoldUntil = 0;
+      this._pistiCaptureHoldCards = null;
+      if ((this.gameEngine.tableCards?.length || 0) === 0) this.scene.renderTableCards([]);
+      this.updatePistiHUD(
+        data.overtime
+          ? `⚖️ ${data.tiedScore} puanda eşitlik! Uzatma eli oynanacak.`
+          : 'El Bitti! Skorlar güncellendi.'
+      );
+      this.showRoundEndUI(
+        data.overtime
+          ? `Pişti Uzatma — ${data.tiedScore} Puanda Eşitlik!`
+          : 'Pişti Eli Tamamlandı — Skorlar Güncellendi'
+      );
       this.renderMobilePlayedStage();
+      this.renderMobileHandDock();
       this.updateAIAdvisor();
-      this.syncHostStateToGuests({ type: 'round_ended' });
+      this.syncHostStateToGuests({
+        type: 'round_ended',
+        overtime: Boolean(data.overtime),
+        tiedScore: data.tiedScore,
+      });
     } else if (event === 'match_winner') {
+      this._pistiCaptureHoldUntil = 0;
+      this._pistiCaptureHoldCards = null;
+      if ((this.gameEngine.tableCards?.length || 0) === 0) this.scene.renderTableCards([]);
       this.updatePistiHUD(`🏆 ŞAMPİYON: ${data.winner.name} (${data.winner.totalScore} Puan)`);
       this.triggerVictoryCelebration(1.0);
       this.showGameOverModal({
@@ -5144,6 +5312,7 @@ class AppManager {
         details: `Pişti Karşılaşması Tamamlandı! Şampiyon: ${data.winner.name} (${data.winner.totalScore} Puan)`,
         gameType: 'PISTI',
       });
+      this.renderMobileHandDock();
       this.syncHostStateToGuests({ type: 'match_winner', winner: data.winner });
     }
   }

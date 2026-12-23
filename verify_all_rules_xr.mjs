@@ -245,7 +245,7 @@ assert(sceneJs.includes("const isTrick = this.activeGameType === 'BATAK';"), 'sc
 assert(css.includes('.mobile-played-stage'), '.mobile-played-stage styles missing in style.css');
 assert(css.includes('pointer-events: auto;') && css.includes('-webkit-overflow-scrolling: touch;'), 'mobile .played-cards-feed scrollability missing in style.css');
 assert(serverJs.includes("case 'KICK_PLAYER'") && serverJs.includes('KICKED_FROM_ROOM'), 'Server KICK_PLAYER protocol missing in server.js');
-assert(sw.includes('vr-kiraathane-v20'), 'Service worker cache must be bumped to v20');
+assert(sw.includes('vr-kiraathane-v21'), 'Service worker cache must be bumped to v21');
 assert(html.includes('id="avatar-picker-solo"'), 'avatar-picker-solo missing in index.html');
 
 console.log('5b. Verifying 21 Yeşilçam & Kıraathane avatars have unique real portrait photos...');
@@ -298,27 +298,30 @@ assert.equal(pLive.lastPlay?.type, 'pisti', 'lastPlay.type should be pisti');
 assert.equal(pLive.lastPlay?.points, 10, 'Normal Pişti should award 10 points');
 assert.equal(pLive.lastPlay?.matchedCard?.id, 's7', 'lastPlay.matchedCard should record captured card');
 assert.equal(pLive.lastPlay?.capturedCount, 2, 'Pişti captures 2 cards');
+assert.equal(pLive.currentTurn, 1, 'After seat 0 makes Pişti, turn MUST immediately pass to opponent (seat 1)');
+assert.equal(pLive.playCard(0, 'c9'), false, 'Seat 0 must NOT be allowed to play again right after making Pişti');
 
 // Next turn: Bot1 plays cJ onto empty table
-pLive.currentTurn = 1;
 assert.equal(pLive.playCard(1, 'cJ'), true, 'Playing Jack on empty table is normal play');
 assert.equal(pLive.lastPlay?.type, 'play');
+assert.equal(pLive.tableCards.length, 1, 'Jack on empty table must stay on table');
+assert.equal(pLive.currentTurn, 0, 'Turn must pass back to seat 0');
 
 // Next turn: Oyuncu plays dJ on single cJ -> ÇİFT PİŞTİ (jack_pisti, +20)!
-pLive.currentTurn = 0;
 assert.equal(pLive.playCard(0, 'dJ'), true, 'Playing Jack on single Jack should make jack_pisti');
 assert.equal(pLive.lastPlay?.type, 'jack_pisti', 'lastPlay.type should be jack_pisti');
 assert.equal(pLive.lastPlay?.points, 20, 'Jack Pişti should award 20 points');
+assert.equal(pLive.currentTurn, 1, 'After seat 0 makes Jack Pişti, turn MUST pass to seat 1');
 
 // Normal capture (2 cards already on table -> Jack captures without pisti)
 pLive.tableCards = [
   { card: mkCard('c2', 'C', '2', 2), faceUp: true, isHiddenBase: false },
   { card: mkCard('h5', 'H', '5', 5), faceUp: true, isHiddenBase: false },
 ];
-pLive.currentTurn = 1;
 assert.equal(pLive.playCard(1, 'sJ'), true, 'Playing Jack on 2+ cards should capture');
 assert.equal(pLive.lastPlay?.type, 'capture');
 assert.equal(pLive.lastPlay?.capturedCount, 3);
+assert.equal(pLive.currentTurn, 0, 'Turn must pass to seat 0 after capture');
 
 // Snapshot roundtrip & dealHands preservation
 const seqBeforeDeal = pLive.playSeq;
@@ -332,9 +335,181 @@ pLiveGuest.applySnapshot(pLiveSnap);
 assert.equal(pLiveGuest.playSeq, pLive.playSeq, 'Pisti snapshot must preserve playSeq');
 assert.equal(pLiveGuest.lastPlay?.card?.id, pLive.lastPlay?.card?.id, 'Pisti snapshot must preserve lastPlay');
 assert.equal(pLiveGuest.recentPlays.length, pLive.recentPlays.length, 'Pisti snapshot must preserve recentPlays');
+assert.equal(pLiveGuest.roundStarterIndex, pLive.roundStarterIndex, 'Pisti snapshot must preserve roundStarterIndex');
 
 // Prevent Pişti timers from keeping Node alive
+pLive.clearTimers();
 pLive.gameState = 'IDLE';
+
+// 6b. Real-life Pişti edge cases: turn alternation across ALL 6 sub-deals, Pişti on last card of sub-deal,
+// initial 4-card capture, Jack on single non-Jack, exact scoring, winner selection & tie-break overtime
+const pRules = new PistiGameEngine(2, 101);
+pRules.initPlayers([
+  { name: 'Oyuncu', isBot: false },
+  { name: 'Bot1', isBot: false },
+]);
+pRules.startNewMatch();
+// Full 48-card Round 1 (6 sub-deals x 8 plays): turn MUST strictly alternate 0 -> 1 -> 0 -> 1 across every play & sub-deal
+let expectedTurn = 0;
+let totalPlays = 0;
+while (pRules.gameState !== 'ROUND_OVER' && pRules.gameState !== 'GAME_OVER') {
+  if (pRules.gameState === 'DEALING') {
+    assert.equal(pRules.currentTurn, expectedTurn, `Sub-deal boundary must preserve next turn ${expectedTurn}`);
+    pRules.clearTimers();
+    pRules.dealHands();
+    assert.equal(pRules.currentTurn, expectedTurn, `After dealHands(), turn must STILL be ${expectedTurn}`);
+  }
+  assert.equal(pRules.currentTurn, expectedTurn, `Play ${totalPlays + 1}: expected turn ${expectedTurn}, got ${pRules.currentTurn}`);
+  const card = pRules.players[expectedTurn].hand[0];
+  assert.equal(pRules.playCard(expectedTurn, card.id), true);
+  expectedTurn = (expectedTurn + 1) % 2;
+  totalPlays++;
+  assert(totalPlays <= 48, '2-player Pişti round cannot exceed 48 plays');
+}
+assert.equal(totalPlays, 48, '2-player Pişti round must play all 48 cards');
+assert.equal(pRules.tableCards.length, 0, 'Table cards must be empty after endRound');
+pRules.clearTimers();
+
+// Round 2 Deal 1 -> Deal 2: Seat 0 plays the 4th/last card of Deal 1 making a PİŞTİ!
+pRules.startNewRound(); // round 2 -> starter is seat 1!
+assert.equal(pRules.currentRound, 2);
+assert.equal(pRules.roundStarterIndex, 1);
+assert.equal(pRules.currentTurn, 1);
+pRules.clearTimers();
+pRules.players[1].hand = [mkCard('r2_s8', 'S', '8', 8)];
+pRules.players[0].hand = [mkCard('r2_h8', 'H', '8', 8)];
+pRules.tableCards = [];
+assert.equal(pRules.playCard(1, 'r2_s8'), true);
+assert.equal(pRules.currentTurn, 0);
+assert.equal(pRules.playCard(0, 'r2_h8'), true, 'Seat 0 makes Pişti on the last card of Deal 1');
+assert.equal(pRules.lastPlay?.type, 'pisti');
+assert.equal(pRules.gameState, 'DEALING', 'Must enter DEALING state immediately when sub-deal ends');
+assert.equal(pRules.currentTurn, 1, 'After Seat 0 Pişti on last card of Deal 1, opponent (Seat 1) MUST lead Deal 2');
+assert.equal(pRules.playCard(0, 'any'), false, 'Cannot play during DEALING pause');
+pRules.clearTimers();
+pRules.dealHands();
+assert.equal(pRules.currentTurn, 1, 'After Deal 2 is dealt, Seat 1 MUST play first (NOT Seat 0 again)');
+pRules.clearTimers();
+
+// 4-player sub-deal boundary: Seat 3 plays last card -> Seat 0 leads next sub-deal
+const p4 = new PistiGameEngine(4, 101);
+p4.initPlayers([
+  { name: 'P0', isBot: false }, { name: 'P1', isBot: false },
+  { name: 'P2', isBot: false }, { name: 'P3', isBot: false },
+]);
+p4.startNewMatch();
+p4.clearTimers();
+p4.players.forEach((p, idx) => { p.hand = idx === 3 ? [mkCard('p4_last', 'S', '5', 5)] : []; });
+p4.currentTurn = 3;
+p4.tableCards = [];
+assert.equal(p4.playCard(3, 'p4_last'), true);
+assert.equal(p4.gameState, 'DEALING');
+assert.equal(p4.currentTurn, 0, '4-player sub-deal boundary must advance from Seat 3 to Seat 0');
+p4.clearTimers();
+p4.dealHands();
+assert.equal(p4.currentTurn, 0);
+p4.clearTimers();
+
+// Initial 4-card table capture (matching top card AND Jack) is NOT Pişti
+const pInit = new PistiGameEngine(2, 101);
+pInit.initPlayers([{ name: 'A', isBot: false }, { name: 'B', isBot: false }]);
+pInit.startNewMatch();
+pInit.clearTimers();
+pInit.tableCards = [
+  { card: mkCard('i1', 'S', '2', 2), faceUp: false, isHiddenBase: true },
+  { card: mkCard('i2', 'H', '3', 3), faceUp: false, isHiddenBase: true },
+  { card: mkCard('i3', 'C', '4', 4), faceUp: false, isHiddenBase: true },
+  { card: mkCard('i4', 'D', '9', 9), faceUp: true, isHiddenBase: false },
+];
+pInit.players[0].hand = [mkCard('m9', 'H', '9', 9)];
+pInit.players[1].hand = [mkCard('x5', 'S', '5', 5)];
+assert.equal(pInit.playCard(0, 'm9'), true);
+assert.equal(pInit.lastPlay?.type, 'capture', 'Matching top of initial 4 cards is normal capture, NOT Pişti');
+assert.equal(pInit.lastPlay?.points, 0);
+assert.equal(pInit.lastPlay?.capturedCount, 5);
+pInit.tableCards = [
+  { card: mkCard('j1', 'S', '2', 2), faceUp: false, isHiddenBase: true },
+  { card: mkCard('j2', 'H', '3', 3), faceUp: false, isHiddenBase: true },
+  { card: mkCard('j3', 'C', '4', 4), faceUp: false, isHiddenBase: true },
+  { card: mkCard('j4', 'D', '8', 8), faceUp: true, isHiddenBase: false },
+];
+pInit.players[1].hand = [mkCard('bJ', 'S', 'J', 11), mkCard('b4', 'C', '4', 4)];
+pInit.currentTurn = 1;
+assert.equal(pInit.playCard(1, 'bJ'), true);
+assert.equal(pInit.lastPlay?.type, 'capture', 'Jack on initial 4 cards is normal capture, NOT Pişti');
+assert.equal(pInit.lastPlay?.capturedCount, 5);
+
+// Jack on single non-Jack card is normal capture, NOT Pişti
+pInit.tableCards = [{ card: mkCard('one7', 'H', '7', 7), faceUp: true, isHiddenBase: false }];
+pInit.players[0].hand = [mkCard('aJ', 'C', 'J', 11)];
+pInit.currentTurn = 0;
+assert.equal(pInit.playCard(0, 'aJ'), true);
+assert.equal(pInit.lastPlay?.type, 'capture', 'Jack on single non-Jack must be capture, NOT Pişti');
+assert.equal(pInit.lastPlay?.points, 0);
+pInit.clearTimers();
+
+// Exact scoring: all 13 card points + 3 most-cards bonus = 16; tied 26-26 = 13 total; remaining table cards -> lastCapturerIndex
+const pScore = new PistiGameEngine(2, 101);
+pScore.initPlayers([{ name: 'A', isBot: false }, { name: 'B', isBot: false }]);
+pScore.currentRound = 1;
+pScore.lastCapturerIndex = 0;
+pScore.tableCards = [{ card: mkCard('remA', 'S', 'A', 14), faceUp: true, isHiddenBase: false }];
+pScore.players[0].captured = [
+  mkCard('d10', 'D', '10', 10), mkCard('c2', 'C', '2', 2),
+  mkCard('hA', 'H', 'A', 14), mkCard('dA', 'D', 'A', 14), mkCard('cA', 'C', 'A', 14),
+  mkCard('sJ', 'S', 'J', 11), mkCard('hJ', 'H', 'J', 11), mkCard('dJ', 'D', 'J', 11), mkCard('cJ', 'C', 'J', 11),
+  ...Array.from({ length: 20 }, (_, i) => mkCard(`f0_${i}`, 'S', '5', 5)), // +1 remaining = 30 total
+];
+pScore.players[1].captured = Array.from({ length: 22 }, (_, i) => mkCard(`f1_${i}`, 'H', '6', 6));
+pScore.endRound();
+assert.equal(pScore.players[0].roundScore, 16, 'All card pts (13) + remaining Ace + most cards (+3) must equal 16');
+assert.equal(pScore.players[1].roundScore, 0);
+assert.equal(pScore.roundHistory.length, 1, 'roundHistory must record completed round');
+const pScoreSnap = pScore.getSnapshot();
+const pScoreGuest = new PistiGameEngine(2, 101);
+pScoreGuest.applySnapshot(pScoreSnap);
+assert.equal(pScoreGuest.roundHistory.length, 1, 'Snapshot roundtrip must preserve roundHistory');
+assert.equal(pScoreGuest.roundHistory[0].scores[0].roundScore, 16);
+
+// Tied 26-26 cards -> no most-cards bonus (13 total card points)
+const pTieCards = new PistiGameEngine(2, 101);
+pTieCards.initPlayers([{ name: 'A', isBot: false }, { name: 'B', isBot: false }]);
+pTieCards.currentRound = 1;
+pTieCards.players[0].captured = [
+  mkCard('d10', 'D', '10', 10), mkCard('c2', 'C', '2', 2),
+  ...Array.from({ length: 24 }, (_, i) => mkCard(`t0_${i}`, 'S', '5', 5)),
+];
+pTieCards.players[1].captured = [
+  mkCard('sA', 'S', 'A', 14), mkCard('hA', 'H', 'A', 14), mkCard('dA', 'D', 'A', 14), mkCard('cA', 'C', 'A', 14),
+  mkCard('sJ', 'S', 'J', 11), mkCard('hJ', 'H', 'J', 11), mkCard('dJ', 'D', 'J', 11), mkCard('cJ', 'C', 'J', 11),
+  ...Array.from({ length: 18 }, (_, i) => mkCard(`t1_${i}`, 'H', '6', 6)),
+];
+pTieCards.endRound();
+assert.equal(pTieCards.players[0].roundScore + pTieCards.players[1].roundScore, 13, '26-26 tie must award 0 most-cards bonus');
+
+// Match winner picks highest score >= 101 (NOT first player >= 101)
+const pWin = new PistiGameEngine(2, 101);
+pWin.initPlayers([{ name: 'A', isBot: false }, { name: 'B', isBot: false }]);
+pWin.currentRound = 3;
+pWin.players[0].totalScore = 103;
+pWin.players[1].totalScore = 115;
+let emittedWinner = null;
+pWin.onEvent((ev, d) => { if (ev === 'match_winner') emittedWinner = d.winner; });
+pWin.endRound();
+assert.equal(pWin.gameState, 'GAME_OVER');
+assert.equal(emittedWinner?.name, 'B', 'Highest scorer (115) must win over first qualified (103)');
+
+// Tie at >= 101 triggers overtime round (ROUND_OVER, NOT GAME_OVER)
+const pOvertime = new PistiGameEngine(2, 101);
+pOvertime.initPlayers([{ name: 'A', isBot: false }, { name: 'B', isBot: false }]);
+pOvertime.currentRound = 3;
+pOvertime.players[0].totalScore = 106;
+pOvertime.players[1].totalScore = 106;
+let overtimeMeta = null;
+pOvertime.onEvent((ev, d) => { if (ev === 'round_ended') overtimeMeta = d; });
+pOvertime.endRound();
+assert.equal(pOvertime.gameState, 'ROUND_OVER', 'Tie at >=101 must trigger overtime round instead of ending match');
+assert.equal(overtimeMeta?.overtime, true);
 
 // Batak live tracking: getTrickWinningPlay, 5th-card guard, lastCompletedTrick, snapshot roundtrip
 const bLive = new BatakGameEngine('IHALELI', 10);
