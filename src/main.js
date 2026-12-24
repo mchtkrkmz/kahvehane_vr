@@ -6,6 +6,7 @@ import { OkeyGameEngine } from './engine/okey/okeyEngine.js';
 import { Okey101GameEngine } from './engine/okey/okey101Engine.js';
 import { soundFx } from './engine/audio.js';
 import { SUITS } from './engine/cards.js';
+import { computeMobileLeftHandFanLayout } from './engine/leftHandFan.js';
 import { aiAdvisor } from './engine/aiAdvisor.js';
 import { networkManager } from './engine/network.js';
 import { AVAILABLE_AVATARS } from './vr/avatars.js';
@@ -678,7 +679,7 @@ class AppManager {
             isMyTurn &&
             (this.currentGameType !== 'BATAK' || this.gameEngine.isCardPlayable(mySeat, selCard.id));
           if (isPlayable) {
-            addToolBtn(`🃏 Oyna: ${selMeta.symbol} ${selMeta.suitName} ${selMeta.court || selMeta.rank}`, 'primary', () => {
+            addToolBtn(`🃏 Oyna (${selMeta.symbol} ${selMeta.rank})`, 'primary', () => {
               this.selectedCardId = null;
               this.dispatchPlayCard(selCard.id);
             });
@@ -708,10 +709,44 @@ class AppManager {
     if (!isOkeyType) {
       cardsTray.style.display = 'flex';
       istakaTray.style.display = 'none';
-      const isCompact = hand.length <= 6;
-      cardsTray.classList.toggle('compact-hand', isCompact);
-      cardsTray.classList.toggle('fanned-hand', !isCompact);
+
+      const trayWidth =
+        cardsTray.clientWidth ||
+        dock.clientWidth ||
+        Math.max(300, (typeof window !== 'undefined' ? window.innerWidth : 390) - 20);
+      const isLandscape =
+        typeof window !== 'undefined' && window.innerHeight <= 500 && window.innerWidth > window.innerHeight;
+      const layout = computeMobileLeftHandFanLayout(hand.length, trayWidth, isLandscape);
+
+      cardsTray.classList.add('left-hand-fan');
+      cardsTray.classList.toggle('compact-hand', hand.length <= 5);
+      cardsTray.classList.toggle('fanned-hand', hand.length > 5);
+      cardsTray.classList.toggle('scrollable-fan', layout.needsScroll);
       cardsTray.innerHTML = '';
+
+      const stageEl = document.createElement('div');
+      stageEl.className = 'm-hand-fan-stage';
+      stageEl.style.width = `${layout.stageWidth}px`;
+      stageEl.style.height = `${layout.stageHeight}px`;
+
+      if (hand.length > 0 && layout.cards[0]) {
+        const firstCard = layout.cards[0];
+        const cueEl = document.createElement('div');
+        cueEl.className = 'm-left-hand-cue';
+        cueEl.setAttribute('aria-hidden', 'true');
+        cueEl.style.left = `${Math.max(-8, firstCard.left - 18)}px`;
+        cueEl.style.top = `${firstCard.top + layout.cardH - 36}px`;
+        cueEl.innerHTML = `<svg width="64" height="52" viewBox="0 0 64 52" fill="none"><path d="M12 52C10 38 14 22 24 14C31 8 42 10 47 18C52 26 53 38 48 52H12Z" fill="#d8a882" fill-opacity="0.78"/><path d="M4 52C6 42 11 33 19 29C25 26 35 28 38 35C41 41 40 47 36 52H4Z" fill="#1e293b" fill-opacity="0.88"/></svg>`;
+        stageEl.appendChild(cueEl);
+
+        const thumbEl = document.createElement('div');
+        thumbEl.className = 'm-left-hand-thumb';
+        thumbEl.setAttribute('aria-hidden', 'true');
+        thumbEl.style.left = `${Math.max(0, firstCard.left + 2)}px`;
+        thumbEl.style.top = `${firstCard.top + layout.cardH - 12}px`;
+        thumbEl.innerHTML = `<svg width="24" height="16" viewBox="0 0 24 16" fill="none"><ellipse cx="12" cy="8.5" rx="10" ry="6.2" transform="rotate(-18 12 8.5)" fill="#d8a882" stroke="#b5835f" stroke-width="1"/><ellipse cx="15.5" cy="7.2" rx="4.2" ry="3.1" transform="rotate(-18 15.5 7.2)" fill="#f3d6c4" fill-opacity="0.85"/></svg>`;
+        stageEl.appendChild(thumbEl);
+      }
 
       const legalSet =
         this.currentGameType === 'BATAK' && isMyTurn
@@ -719,16 +754,25 @@ class AppManager {
           : null;
       const recCardId = advice?.recommendedCard?.id || null;
 
-      hand.forEach((card) => {
+      hand.forEach((card, idx) => {
         const meta = getCardMeta(card);
+        const pos = layout.cards[idx];
         const el = document.createElement('button');
         el.type = 'button';
         const isDisabled = Boolean(isMyTurn && legalSet && !legalSet.has(card.id));
         const isSelected = this.selectedCardId === card.id;
         const isRec = recCardId === card.id;
 
-        el.className = `m-card ${meta.isRed ? 'red' : 'black'}${isDisabled ? ' disabled' : ''}${isSelected ? ' selected' : ''}${isRec ? ' recommended' : ''}`;
+        el.className = `m-card ${meta.isRed ? 'red' : 'black'}${layout.isDense ? ' fan-dense' : ''}${isDisabled ? ' disabled' : ''}${isSelected ? ' selected' : ''}${isRec ? ' recommended' : ''}`;
         el.setAttribute('aria-label', `${meta.suitName} ${meta.court || meta.rank}`);
+        if (pos) {
+          el.style.width = `${layout.cardW}px`;
+          el.style.height = `${layout.cardH}px`;
+          el.style.zIndex = String(pos.zIndex);
+          el.style.setProperty('--fan-x', `${pos.left}px`);
+          el.style.setProperty('--fan-y', `${pos.top}px`);
+          el.style.setProperty('--fan-rot', `${pos.rotDeg}deg`);
+        }
 
         el.innerHTML = `
           ${isRec ? '<span class="m-card-ai-badge">AI</span>' : ''}
@@ -772,9 +816,10 @@ class AppManager {
           }
         });
 
-        cardsTray.appendChild(el);
+        stageEl.appendChild(el);
       });
-      cardsTray.scrollLeft = prevCardScroll;
+      cardsTray.appendChild(stageEl);
+      cardsTray.scrollLeft = layout.needsScroll ? prevCardScroll : 0;
     } else {
       cardsTray.style.display = 'none';
       istakaTray.style.display = 'flex';
@@ -2076,6 +2121,30 @@ class AppManager {
           if (evt?.type === 'tile_drawn' && evt?.playerIndex === this.getMySeat() && this.autoSortOkeyOnDraw) {
             this.applyActiveOkeySort(false);
           }
+        }
+      }
+    } else if (this.currentGameType === 'BATAK') {
+      const myPlayer = this.getMyPlayer();
+      if (myPlayer && Array.isArray(myPlayer.hand)) {
+        if (evt?.type === 'deal_complete') {
+          const suitOrder = { S: 0, H: 1, C: 2, D: 3 };
+          const rankOrder = {
+            A: 14, K: 13, Q: 12, J: 11, '10': 10, '9': 9, '8': 8, '7': 7, '6': 6, '5': 5, '4': 4, '3': 3, '2': 2,
+          };
+          myPlayer.hand.sort((a, b) => {
+            const sA = suitOrder[a.suit] ?? 0;
+            const sB = suitOrder[b.suit] ?? 0;
+            if (sA !== sB) return sA - sB;
+            return (rankOrder[b.rank] ?? 0) - (rankOrder[a.rank] ?? 0);
+          });
+        } else if (prevMyHand.length > 0) {
+          const orderMap = new Map();
+          prevMyHand.forEach((c, i) => orderMap.set(c.id, i));
+          myPlayer.hand.sort((a, b) => {
+            const oa = orderMap.has(a.id) ? orderMap.get(a.id) : 999;
+            const ob = orderMap.has(b.id) ? orderMap.get(b.id) : 999;
+            return oa - ob;
+          });
         }
       }
     }
@@ -5524,14 +5593,26 @@ class AppManager {
     if (!this.gameEngine || !player?.hand) return;
 
     const suitOrder = { S: 0, H: 1, C: 2, D: 3 };
-    const rankOrder = { A: 14, K: 13, Q: 12, J: 11, '10': 10, '9': 9, '8': 8, '7': 7, '6': 6, '5': 5, '4': 4, '3': 3, '2': 2 };
-
-    player.hand.sort((a, b) => {
-      const sA = suitOrder[a.suit] ?? 0;
-      const sB = suitOrder[b.suit] ?? 0;
-      if (sA !== sB) return sA - sB;
-      return (rankOrder[b.rank] ?? 0) - (rankOrder[a.rank] ?? 0);
-    });
+    if (this.currentGameType === 'PISTI') {
+      const pistiRankOrder = {
+        J: 15, A: 14, K: 13, Q: 12, '10': 10, '9': 9, '8': 8, '7': 7, '6': 6, '5': 5, '4': 4, '3': 3, '2': 2,
+      };
+      player.hand.sort((a, b) => {
+        const rDiff = (pistiRankOrder[b.rank] ?? 0) - (pistiRankOrder[a.rank] ?? 0);
+        if (rDiff !== 0) return rDiff;
+        return (suitOrder[a.suit] ?? 0) - (suitOrder[b.suit] ?? 0);
+      });
+    } else {
+      const rankOrder = {
+        A: 14, K: 13, Q: 12, J: 11, '10': 10, '9': 9, '8': 8, '7': 7, '6': 6, '5': 5, '4': 4, '3': 3, '2': 2,
+      };
+      player.hand.sort((a, b) => {
+        const sA = suitOrder[a.suit] ?? 0;
+        const sB = suitOrder[b.suit] ?? 0;
+        if (sA !== sB) return sA - sB;
+        return (rankOrder[b.rank] ?? 0) - (rankOrder[a.rank] ?? 0);
+      });
+    }
 
     soundFx.playCardShuffle();
     const mySeat = this.getMySeat();
@@ -5541,7 +5622,11 @@ class AppManager {
     const recId = this.hasAIAccess() && this.aiEnabled ? this.currentAdvice?.recommendedCard?.id || null : null;
     this.scene.renderPlayerHand(player.hand, playableCards, recId);
     this.renderMobileHandDock();
-    this.appendLog('♠️ Kartlar renklere ve büyüklüklerine göre sıralandı.');
+    this.appendLog(
+      this.currentGameType === 'PISTI'
+        ? '🃏 Pişti kartları değer ve çiftlere göre sıralandı.'
+        : '♠️ Kartlar renklere ve büyüklüklerine göre sıralandı.'
+    );
   }
 
   openAuthModal(customNotice = null) {

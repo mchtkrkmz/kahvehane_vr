@@ -2396,31 +2396,49 @@ body, html {
     border-color: #fca5a5;
   }
 
-  /* 52 Playing Cards Tray (Batak & Pişti) */
+  /* 52 Playing Cards Tray (Batak & Pişti — Left-Hand Arched Fan) */
   .mobile-cards-tray {
     display: flex;
     align-items: flex-end;
-    gap: 7px;
-    overflow-x: auto;
-    overflow-y: visible;
-    padding: 16px 10px 6px;
+    justify-content: center;
+    overflow: visible;
+    padding: 2px 0 2px;
     min-height: 118px;
+    position: relative;
     scrollbar-width: none;
     -webkit-overflow-scrolling: touch;
-    touch-action: pan-x;
   }
 
   .mobile-cards-tray::-webkit-scrollbar {
     display: none;
   }
 
-  .mobile-cards-tray.compact-hand {
-    justify-content: center;
-    gap: 10px;
+  .mobile-cards-tray.scrollable-fan {
+    justify-content: flex-start;
+    overflow-x: auto;
+    touch-action: pan-x;
   }
 
-  .mobile-cards-tray.fanned-hand {
-    gap: 0;
+  .m-hand-fan-stage {
+    position: relative;
+    flex: 0 0 auto;
+    overflow: visible;
+  }
+
+  .m-left-hand-cue {
+    position: absolute;
+    pointer-events: none;
+    z-index: 0;
+    opacity: 0.72;
+    filter: drop-shadow(0 4px 10px rgba(0, 0, 0, 0.5));
+  }
+
+  .m-left-hand-thumb {
+    position: absolute;
+    pointer-events: none;
+    z-index: 20;
+    opacity: 0.88;
+    filter: drop-shadow(0 2px 5px rgba(0, 0, 0, 0.45));
   }
 
   .m-card {
@@ -2437,23 +2455,22 @@ body, html {
       linear-gradient(165deg, #ffffff 0%, #f7f1e3 58%, #eadfc9 100%);
     border: 1.5px solid #cbd5e1;
     box-shadow:
-      0 6px 14px rgba(0, 0, 0, 0.55),
+      -3px 5px 12px rgba(0, 0, 0, 0.48),
       0 2px 0 #d6cbb5,
       inset 0 1px 0 #ffffff;
     display: block;
     cursor: pointer;
     user-select: none;
     -webkit-tap-highlight-color: transparent;
-    transition: transform 0.14s ease, box-shadow 0.14s ease, border-color 0.14s ease, margin 0.14s ease;
+    transition: transform 0.14s ease, box-shadow 0.14s ease, border-color 0.14s ease;
   }
 
-  .mobile-cards-tray.fanned-hand .m-card + .m-card {
-    margin-left: -10px;
-  }
-
-  .mobile-cards-tray.compact-hand .m-card {
-    width: 74px;
-    height: 108px;
+  .mobile-cards-tray.left-hand-fan .m-card {
+    position: absolute;
+    left: 0;
+    top: 0;
+    transform-origin: 50% 88%;
+    transform: translate3d(var(--fan-x, 0px), var(--fan-y, 0px), 0) rotate(var(--fan-rot, 0deg));
   }
 
   .m-card-face {
@@ -2482,21 +2499,29 @@ body, html {
     transform: translateY(5px);
   }
 
+  .mobile-cards-tray.left-hand-fan .m-card.disabled {
+    transform: translate3d(var(--fan-x, 0px), calc(var(--fan-y, 0px) + 6px), 0) rotate(var(--fan-rot, 0deg));
+  }
+
   .m-card.recommended {
     border-color: #34d399;
-    box-shadow: 0 0 0 2px rgba(52, 211, 153, 0.6), 0 6px 14px rgba(16, 185, 129, 0.35);
+    box-shadow: 0 0 0 2px rgba(52, 211, 153, 0.6), -3px 6px 14px rgba(16, 185, 129, 0.35);
+  }
+
+  .mobile-cards-tray.left-hand-fan .m-card.recommended {
+    transform: translate3d(var(--fan-x, 0px), calc(var(--fan-y, 0px) - 5px), 0) rotate(var(--fan-rot, 0deg));
   }
 
   .m-card.selected {
     transform: translateY(-13px) scale(1.07);
     border-color: #f59e0b;
     box-shadow: 0 0 0 2.5px rgba(251, 191, 36, 0.85), 0 12px 24px rgba(0, 0, 0, 0.65);
-    z-index: 10;
+    z-index: 45 !important;
   }
 
-  .mobile-cards-tray.fanned-hand .m-card.selected {
-    margin-left: 4px;
-    margin-right: 12px;
+  .mobile-cards-tray.left-hand-fan .m-card.selected {
+    transform: translate3d(var(--fan-x, 0px), calc(var(--fan-y, 0px) - 20px), 0) rotate(calc(var(--fan-rot, 0deg) * 0.28)) scale(1.11);
+    z-index: 45 !important;
   }
 
   .m-card-corner {
@@ -2532,6 +2557,21 @@ body, html {
     display: block;
   }
 
+  .m-card.fan-dense .m-card-corner.top {
+    top: 4px;
+    left: 2.5px;
+  }
+
+  .m-card.fan-dense .m-card-rank {
+    font-size: 0.84rem;
+    letter-spacing: -0.07em;
+  }
+
+  .m-card.fan-dense .m-card-suit-svg {
+    width: 11px;
+    height: 11px;
+  }
+
   .m-card-center {
     display: flex;
     flex-direction: column;
@@ -2544,6 +2584,11 @@ body, html {
     width: 28px;
     height: 28px;
     display: block;
+  }
+
+  .m-card.fan-dense .m-card-center-svg {
+    width: 22px;
+    height: 22px;
   }
 
   .m-card-court {
@@ -2851,28 +2896,23 @@ body, html {
     gap: 4px;
   }
 
-  .m-card {
-    width: 54px;
-    height: 78px;
-  }
-
-  .mobile-cards-tray.compact-hand .m-card {
-    width: 62px;
-    height: 90px;
-  }
-
-  .m-card-rank {
-    font-size: 0.88rem;
-  }
-
-  .m-card-center-svg {
-    width: 22px;
-    height: 22px;
-  }
-
   .mobile-cards-tray {
     min-height: 92px;
-    padding: 10px 8px 4px;
+    padding: 2px 0 2px;
+  }
+
+  .m-card.fan-dense .m-card-rank {
+    font-size: 0.78rem;
+  }
+
+  .m-card.fan-dense .m-card-suit-svg {
+    width: 10px;
+    height: 10px;
+  }
+
+  .m-card.fan-dense .m-card-center-svg {
+    width: 18px;
+    height: 18px;
   }
 
   .m-tile {

@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { XRControllerModelFactory } from 'three/examples/jsm/webxr/XRControllerModelFactory.js';
 import { XRHandModelFactory } from 'three/examples/jsm/webxr/XRHandModelFactory.js';
 import { createCard3DMesh, SUITS } from '../engine/cards.js';
+import { computeLeftHandFanCardTransform } from '../engine/leftHandFan.js';
 import {
   createOkeyTile3DMesh,
   createIstaka3DMesh,
@@ -457,6 +458,7 @@ export class VRCardScene {
       const isOkeyType = this.activeGameType === 'OKEY' || this.activeGameType === 'OKEY101';
       if (this.playerHandGroup) this.playerHandGroup.visible = !isOkeyType;
       if (this.playerIstakaGroup) this.playerIstakaGroup.visible = isOkeyType;
+      if (this._leftHandGripMesh) this._leftHandGripMesh.visible = false;
       this.setFeaturePermissions(this.featurePermissions);
       spatialVoice.setVRActive(true);
       this.hasCalibratedVRSeat = false;
@@ -487,6 +489,7 @@ export class VRCardScene {
       spatialVoice.setVRActive(false);
       this.hasCalibratedVRSeat = false;
       this.cameraRig.position.set(0, 0, 0);
+      if (this._leftHandGripMesh) this._leftHandGripMesh.visible = true;
       this.applyResponsiveCamera();
       this.hideVRGameOverDialog();
       this.updateXRLauncherButtons();
@@ -1605,10 +1608,10 @@ export class VRCardScene {
     this.openedPersGroup.position.set(0, tableHeight + 0.012, 0);
     this.tableGroup.add(this.openedPersGroup);
 
-    // Player Hand Group (Ergonomic raised card fan facing seated eye level — single upright tilt)
+    // Player Hand Group (Natural left-hand arched card fan tilted toward seated eye level)
     this.playerHandGroup = new THREE.Group();
-    this.playerHandGroup.position.set(0, tableHeight + 0.155, 0.57);
-    this.playerHandGroup.rotation.set(0, 0, 0);
+    this.playerHandGroup.position.set(-0.045, tableHeight + 0.165, 0.59);
+    this.playerHandGroup.rotation.set(-0.44, 0.07, -0.04);
     this.scene.add(this.playerHandGroup);
 
     // Player 3D Istaka (Angled ~33 deg toward eye level so both rows & dimples are 100% crisp)
@@ -3117,10 +3120,17 @@ export class VRCardScene {
       const cards = this.playerHandGroup.children.filter(c => c.userData?.isCard);
       const count = cards.length;
       if (count > 1) {
-        const maxSpan = 0.72;
-        const spacing = Math.min(0.058, maxSpan / (count - 1));
-        const rawIdx = Math.round(this._dragLocalPos.x / spacing + (count - 1) / 2);
-        hs.targetCardIndex = Math.max(0, Math.min(count - 1, rawIdx));
+        let bestIdx = 0;
+        let bestDist = Infinity;
+        for (let i = 0; i < count; i++) {
+          const refX = cards[i].userData?.baseX ?? cards[i].position.x;
+          const dist = Math.abs(this._dragLocalPos.x - refX);
+          if (dist < bestDist) {
+            bestDist = dist;
+            bestIdx = i;
+          }
+        }
+        hs.targetCardIndex = bestIdx;
       }
     }
   }
@@ -3509,7 +3519,7 @@ export class VRCardScene {
       if (hits.length === 0) return false;
       const mesh = hits[0].object;
 
-      const normal = new THREE.Vector3(0, 0.48, 0.88).normalize();
+      const normal = new THREE.Vector3(0, 0, 1).applyQuaternion(this.playerHandGroup.quaternion).normalize();
       const origin = new THREE.Vector3();
       mesh.getWorldPosition(origin);
       this._dragPlane.setFromNormalAndCoplanarPoint(normal, origin);
@@ -3623,10 +3633,17 @@ export class VRCardScene {
       const cards = this.playerHandGroup.children.filter(c => c.userData?.isCard);
       const count = cards.length;
       if (count > 1) {
-        const maxSpan = 0.72;
-        const spacing = Math.min(0.058, maxSpan / (count - 1));
-        const rawIdx = Math.round(this._dragLocalPos.x / spacing + (count - 1) / 2);
-        ds.targetCardIndex = Math.max(0, Math.min(count - 1, rawIdx));
+        let bestIdx = 0;
+        let bestDist = Infinity;
+        for (let i = 0; i < count; i++) {
+          const refX = cards[i].userData?.baseX ?? cards[i].position.x;
+          const dist = Math.abs(this._dragLocalPos.x - refX);
+          if (dist < bestDist) {
+            bestDist = dist;
+            bestIdx = i;
+          }
+        }
+        ds.targetCardIndex = bestIdx;
       }
     }
   }
@@ -3757,6 +3774,7 @@ export class VRCardScene {
       // Reset previous card hover lift cleanly
       if (this._lastHoveredObj && this._lastHoveredObj.userData?.isCard && this._lastHoveredObj !== this.dragState.mesh) {
         const ud = this._lastHoveredObj.userData;
+        if (ud.baseX !== undefined) this._lastHoveredObj.position.x = ud.baseX;
         if (ud.baseY !== undefined) this._lastHoveredObj.position.y = ud.baseY;
         if (ud.baseZ !== undefined) this._lastHoveredObj.position.z = ud.baseZ;
         if (ud.baseScale !== undefined) this._lastHoveredObj.scale.setScalar(ud.baseScale);
@@ -3767,12 +3785,15 @@ export class VRCardScene {
       }
     }
 
-    // Smooth hover lift on card under pointer/laser
+    // Smooth radial hover lift on card under pointer/laser
     if (hovered && hovered.userData?.isCard && hovered !== this.dragState.mesh) {
       const ud = hovered.userData;
       if (ud.baseY !== undefined) {
-        hovered.position.y = ud.baseY + 0.028;
-        if (ud.baseZ !== undefined) hovered.position.z = ud.baseZ + 0.012;
+        const dirX = ud.liftDirX ?? 0;
+        const dirY = ud.liftDirY ?? 1;
+        if (ud.baseX !== undefined) hovered.position.x = ud.baseX + dirX * 0.030;
+        hovered.position.y = ud.baseY + dirY * 0.030;
+        if (ud.baseZ !== undefined) hovered.position.z = ud.baseZ + 0.014;
         hovered.scale.setScalar((ud.baseScale || 1) * 1.06);
       }
     }
@@ -3911,45 +3932,139 @@ export class VRCardScene {
     parent.add(shadow);
   }
 
+  _getOrCreateLeftHandGrip(cardCount = 4) {
+    if (!this._leftHandGripMesh) {
+      const grip = new THREE.Group();
+      grip.name = 'LeftHandCardGrip';
+      grip.userData.isHandGrip = true;
+
+      const skinMat = new THREE.MeshStandardMaterial({
+        color: 0xd8a882,
+        roughness: 0.68,
+        metalness: 0.02,
+      });
+      const nailMat = new THREE.MeshStandardMaterial({
+        color: 0xf1d4c2,
+        roughness: 0.45,
+        metalness: 0.04,
+      });
+      const cuffMat = new THREE.MeshStandardMaterial({
+        color: 0x1e293b,
+        roughness: 0.85,
+        metalness: 0.04,
+      });
+
+      const tagGrip = (obj) => {
+        obj.userData.isHandGrip = true;
+        obj.castShadow = false;
+        obj.receiveShadow = false;
+        return obj;
+      };
+
+      // Subtle wrist & sleeve cuff coming up from lower-left
+      const cuff = tagGrip(new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.036, 0.095, 14), cuffMat));
+      cuff.position.set(-0.024, -0.088, -0.022);
+      cuff.rotation.set(0.18, 0, -0.34);
+      grip.add(cuff);
+
+      const wrist = tagGrip(new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.028, 0.048, 12), skinMat));
+      wrist.position.set(-0.008, -0.042, -0.019);
+      wrist.rotation.set(0.14, 0, -0.26);
+      grip.add(wrist);
+
+      // Rounded palm tucked behind lower-left card bases
+      const palm = tagGrip(new THREE.Mesh(new THREE.SphereGeometry(0.036, 14, 12), skinMat));
+      palm.scale.set(1.18, 1.05, 0.44);
+      palm.position.set(0.008, -0.008, -0.017);
+      grip.add(palm);
+
+      // 4 subtle curled supporting fingers behind card backs (z = -0.016)
+      const fingerSpecs = [
+        { x: 0.006, y: 0.030, rotZ: -0.18, len: 0.044 },
+        { x: 0.022, y: 0.036, rotZ: -0.26, len: 0.048 },
+        { x: 0.037, y: 0.031, rotZ: -0.36, len: 0.044 },
+        { x: 0.049, y: 0.019, rotZ: -0.46, len: 0.036 },
+      ];
+      fingerSpecs.forEach((fs) => {
+        const finger = tagGrip(new THREE.Mesh(new THREE.CylinderGeometry(0.0075, 0.0085, fs.len, 10), skinMat));
+        finger.position.set(fs.x, fs.y, -0.015);
+        finger.rotation.z = fs.rotZ;
+        grip.add(finger);
+      });
+
+      // Left thumb gently pinching the blank bottom-left margin in front of the fan
+      const thumbPivot = new THREE.Group();
+      thumbPivot.name = 'LeftHandThumbPivot';
+      thumbPivot.userData.isHandGrip = true;
+      thumbPivot.position.set(0.024, 0.004, 0.012);
+
+      const thumbBase = tagGrip(new THREE.Mesh(new THREE.CylinderGeometry(0.0095, 0.0115, 0.036, 10), skinMat));
+      thumbBase.position.set(-0.008, -0.006, -0.005);
+      thumbBase.rotation.set(0.32, 0.18, -0.58);
+      thumbPivot.add(thumbBase);
+
+      const thumbTip = tagGrip(new THREE.Mesh(new THREE.SphereGeometry(0.0096, 10, 10), skinMat));
+      thumbTip.scale.set(0.95, 1.35, 0.72);
+      thumbTip.position.set(0.004, 0.008, 0.001);
+      thumbTip.rotation.z = -0.58;
+      thumbPivot.add(thumbTip);
+
+      const thumbNail = tagGrip(new THREE.Mesh(new THREE.SphereGeometry(0.0062, 8, 8), nailMat));
+      thumbNail.scale.set(0.88, 1.05, 0.25);
+      thumbNail.position.set(0.006, 0.011, 0.0068);
+      thumbNail.rotation.z = -0.58;
+      thumbPivot.add(thumbNail);
+
+      grip.add(thumbPivot);
+      grip.userData.thumbPivot = thumbPivot;
+      this._leftHandGripMesh = grip;
+    }
+
+    const safeCount = Math.max(1, cardCount || 1);
+    const first = computeLeftHandFanCardTransform(0, safeCount);
+    const anchorX = first.x * 0.55 - 0.022;
+    const anchorY = first.y * 0.45 - 0.068;
+    this._leftHandGripMesh.position.set(anchorX, anchorY, 0);
+    if (this._leftHandGripMesh.userData.thumbPivot) {
+      this._leftHandGripMesh.userData.thumbPivot.position.set(
+        0.024,
+        0.006,
+        Math.max(0.008, (safeCount - 1) * 0.0034 + 0.008)
+      );
+    }
+    return this._leftHandGripMesh;
+  }
+
   renderPlayerHand(handCards, playableCardIds = null, recommendedCardId = null) {
     while (this.playerHandGroup.children.length > 0) this.playerHandGroup.remove(this.playerHandGroup.children.pop());
     const total = handCards?.length || 0;
     if (total === 0) return;
 
-    // Ergonomic arched handheld fan: Every card's top-left index is clearly readable
-    const maxSpan = 0.72;
-    const spacing = total > 1 ? Math.min(0.058, maxSpan / (total - 1)) : 0;
-
+    // Authentic left-hand circular arched fan: strictly monotonic left-to-right Z keeps every top-left index clear
     handCards.forEach((card, idx) => {
       const isPlayable = !playableCardIds || playableCardIds.includes(card.id);
       const isRecommended = Boolean(recommendedCardId && card.id === recommendedCardId);
       const isSelected = this.selectedCardId === card.id;
 
       const mesh = createCard3DMesh(card, isRecommended, !isPlayable);
+      const base = computeLeftHandFanCardTransform(idx, total);
 
-      const x = total > 1 ? (idx - (total - 1) / 2) * spacing : 0;
-      const normX = total > 1 ? (idx - (total - 1) / 2) / ((total - 1) / 2) : 0; // -1 to +1
-
-      // Natural circular handheld fan curvature + left-to-right forward depth order
-      let y = -Math.pow(normX, 2) * 0.026;
-      let z = Math.pow(normX, 2) * 0.040 + idx * 0.0024;
-
+      let lift = 0;
       let scaleVal = isPlayable ? 1.0 : 0.94;
       if (isRecommended || isSelected) {
-        y += 0.028;
-        z += 0.016;
+        lift = 0.030;
         scaleVal = 1.08;
       } else if (!isPlayable) {
-        y -= 0.014;
+        lift = -0.014;
       }
+
+      const x = base.x + base.liftDirX * lift;
+      const y = base.y + base.liftDirY * lift;
+      const z = base.z + ((isRecommended || isSelected) ? 0.015 : 0);
+
       mesh.scale.set(scaleVal, scaleVal, scaleVal);
-
       mesh.position.set(x, y, z);
-
-      // Single clean upright tilt directly facing eye level
-      mesh.rotation.x = -0.50;
-      mesh.rotation.y = -normX * 0.16;
-      mesh.rotation.z = -normX * 0.13;
+      mesh.rotation.set(0, 0, base.rotZ);
 
       mesh.userData = {
         card,
@@ -3957,13 +4072,23 @@ export class VRCardScene {
         isRecommended,
         isSelected,
         isPlayable,
+        baseX: x,
         baseY: y,
         baseZ: z,
-        baseScale: scaleVal
+        baseScale: scaleVal,
+        liftDirX: base.liftDirX,
+        liftDirY: base.liftDirY,
+        fanIndex: idx
       };
 
       this.playerHandGroup.add(mesh);
     });
+
+    if (!this.isVRActive) {
+      const grip = this._getOrCreateLeftHandGrip(total);
+      grip.visible = true;
+      this.playerHandGroup.add(grip);
+    }
   }
 
   renderOpponentHands(players) {
@@ -3975,17 +4100,16 @@ export class VRCardScene {
       if (!p || !p.hand) continue;
 
       const count = p.hand.length;
-      const spacing = 0.026;
-      const startX = -((count - 1) * spacing) / 2;
+      const radius = 0.24;
+      const stepAngle = count > 1 ? Math.min(0.11, 0.72 / (count - 1)) : 0;
 
       for (let i = 0; i < count; i++) {
         const dummyCard = { rank: 'A', suit: 'S', isRed: false };
         const mesh = createCard3DMesh(dummyCard);
-        const norm = count > 1 ? (i - (count - 1) / 2) / ((count - 1) / 2) : 0;
-        // Raised upright fan facing inward so opponent backs stay visible without table clipping
-        mesh.position.set(startX + i * spacing, -Math.pow(norm, 2) * 0.012, norm * 0.025 + i * 0.0008);
-        mesh.rotation.x = 0.22;
-        mesh.rotation.z = -norm * 0.10;
+        const angle = count > 1 ? (i - (count - 1) / 2) * stepAngle : 0;
+        // Authentic circular fan with strictly monotonic depth facing inward across the table
+        mesh.position.set(Math.sin(angle) * radius, (Math.cos(angle) - 1) * radius, i * 0.0020);
+        mesh.rotation.set(0.18, 0, -angle);
         oppGroup.add(mesh);
       }
     }
@@ -4138,7 +4262,7 @@ export class VRCardScene {
     let startPos = new THREE.Vector3();
 
     if (fromSeat === 0) {
-      startPos.set(0, 0.98, 0.48);
+      startPos.set(-0.04, 0.99, 0.54);
     } else {
       this.opponentHandGroups[fromSeat - 1].getWorldPosition(startPos);
       startPos.y += 0.06;

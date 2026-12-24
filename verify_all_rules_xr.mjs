@@ -245,7 +245,7 @@ assert(sceneJs.includes("const isTrick = this.activeGameType === 'BATAK';"), 'sc
 assert(css.includes('.mobile-played-stage'), '.mobile-played-stage styles missing in style.css');
 assert(css.includes('pointer-events: auto;') && css.includes('-webkit-overflow-scrolling: touch;'), 'mobile .played-cards-feed scrollability missing in style.css');
 assert(serverJs.includes("case 'KICK_PLAYER'") && serverJs.includes('KICKED_FROM_ROOM'), 'Server KICK_PLAYER protocol missing in server.js');
-assert(sw.includes('vr-kiraathane-v21'), 'Service worker cache must be bumped to v21');
+assert(sw.includes('vr-kiraathane-v22'), 'Service worker cache must be bumped to v22');
 assert(html.includes('id="avatar-picker-solo"'), 'avatar-picker-solo missing in index.html');
 
 console.log('5b. Verifying 21 Yeşilçam & Kıraathane avatars have unique real portrait photos...');
@@ -593,5 +593,107 @@ guestNm.onEvent((ev, d) => { if (ev === 'kicked_from_room') guestKickedNotice = 
 guestNm._handleServerMessage({ type: 'KICKED_FROM_ROOM', reason: 'Atıldınız', roomCode: 'ABCD' });
 assert.equal(guestNm.isConnected, false, 'Kicked guest must be disconnected from room');
 assert.equal(guestKickedNotice, 'Atıldınız', 'Guest must emit kicked_from_room with reason');
+
+console.log('8. Verifying Left-Hand Arched Card Fan (3D Desktop/VR + Mobile 2D)...');
+const { computeLeftHandFanCardTransform, computeMobileLeftHandFanLayout } = await import('./src/engine/leftHandFan.js');
+
+for (const n of [4, 13]) {
+  const transforms = Array.from({ length: n }, (_, i) => computeLeftHandFanCardTransform(i, n));
+  for (let i = 1; i < n; i++) {
+    assert(transforms[i].x > transforms[i - 1].x, `3D fan (${n}): x must strictly increase left-to-right at ${i}`);
+    assert(transforms[i].z > transforms[i - 1].z, `3D fan (${n}): z must strictly increase left-to-right at ${i}`);
+  }
+  assert(transforms[0].rotZ > 0, `3D fan (${n}): leftmost card must tilt counter-clockwise (rotZ > 0)`);
+  assert(transforms[n - 1].rotZ < 0, `3D fan (${n}): rightmost card must tilt clockwise (rotZ < 0)`);
+  const mid = transforms[Math.floor(n / 2)];
+  assert(mid.y > transforms[0].y && mid.y > transforms[n - 1].y, `3D fan (${n}): center card must arch higher than outer cards`);
+  if (n === 13) {
+    const span = transforms[12].x - transforms[0].x + 0.092;
+    assert(span < 0.55, `3D Batak 13-card span should be compact (< 0.55m), got ${span.toFixed(3)}m`);
+    for (let i = 1; i < n; i++) {
+      assert(transforms[i].x - transforms[i - 1].x >= 0.028, `3D Batak step >= 0.028m at ${i}`);
+    }
+  }
+}
+
+const checkRotatedMobileBounds = (trayW, minExpectedStep, label) => {
+  const layout = computeMobileLeftHandFanLayout(13, trayW, false);
+  assert.equal(layout.needsScroll, false, `${label}: 13-card fan must fit without scroll at tray ${trayW}px`);
+  assert(layout.stepX >= minExpectedStep, `${label}: stepX must be >= ${minExpectedStep}px, got ${layout.stepX}`);
+  assert(layout.topPad >= 16, `${label}: topPad must be >= 16px for unclipped selected lift`);
+  assert(layout.isDense === true, `${label}: 13-card Batak must enable fan-dense corner styling`);
+  for (let i = 1; i < 13; i++) {
+    assert(layout.cards[i].left > layout.cards[i - 1].left, `${label}: left must strictly increase`);
+    assert(layout.cards[i].zIndex > layout.cards[i - 1].zIndex, `${label}: zIndex must strictly increase`);
+  }
+  const c0 = layout.cards[0];
+  const c12 = layout.cards[12];
+  const r0 = Math.abs(c0.rotDeg) * (Math.PI / 180);
+  const r12 = Math.abs(c12.rotDeg) * (Math.PI / 180);
+  const topLeftX0 = c0.left + layout.cardW * 0.5 - layout.cardW * 0.5 * Math.cos(r0) - layout.cardH * 0.88 * Math.sin(r0);
+  const topRightX12 = c12.left + layout.cardW * 0.5 + layout.cardW * 0.5 * Math.cos(r12) + layout.cardH * 0.88 * Math.sin(r12);
+  assert(topLeftX0 >= 0, `${label}: rotated top-left corner of card 0 must be >= 0 (got ${topLeftX0.toFixed(1)}px)`);
+  assert(topRightX12 <= trayW, `${label}: rotated top-right corner of card 12 must be <= ${trayW}px (got ${topRightX12.toFixed(1)}px)`);
+  assert(c0.rotDeg < 0 && c12.rotDeg > 0, `${label}: fan must arch left-to-right`);
+};
+
+checkRotatedMobileBounds(352, 20, 'Mobile 390px phone (352px tray)');
+checkRotatedMobileBounds(322, 19, 'Mobile 360px phone (322px tray)');
+
+const mobPisti390 = computeMobileLeftHandFanLayout(4, 352, false);
+assert(mobPisti390.stepX >= 20 && mobPisti390.stepX < mobPisti390.cardW * 0.7, 'Mobile Pişti 4 cards must overlap cleanly');
+assert(mobPisti390.cards[0].rotDeg < 0 && mobPisti390.cards[3].rotDeg > 0, 'Mobile Pişti 4 cards must form left-hand fan angles');
+assert(mobPisti390.topPad >= 16, 'Mobile Pişti topPad must be >= 16px');
+
+// 3D Desktop 1280x800 camera-frustum projection check
+const THREE = await import('three');
+const cam = new THREE.PerspectiveCamera(70, 1280 / 800, 0.05, 100);
+cam.position.set(0, 1.32, 1.04);
+cam.lookAt(0, 0.85, 0.02);
+cam.updateMatrixWorld();
+cam.updateProjectionMatrix();
+
+const handGroup = new THREE.Group();
+handGroup.position.set(-0.045, 0.82 + 0.165, 0.59);
+handGroup.rotation.set(-0.44, 0.07, -0.04);
+handGroup.updateMatrixWorld();
+
+const hw = 0.046;
+const hh = 0.066;
+for (const n of [4, 13]) {
+  let prevIdxX = -Infinity;
+  const first = computeLeftHandFanCardTransform(0, n);
+  const thumbLocal = new THREE.Vector3(
+    first.x * 0.55 - 0.022 + 0.024 + 0.004,
+    first.y * 0.45 - 0.068 + 0.006 + 0.008,
+    Math.max(0.008, (n - 1) * 0.0034 + 0.008) + 0.001
+  );
+  const thumbNdc = thumbLocal.clone().applyMatrix4(handGroup.matrixWorld).project(cam);
+
+  for (let i = 0; i < n; i++) {
+    const t = computeLeftHandFanCardTransform(i, n);
+    const cardM = new THREE.Matrix4()
+      .makeTranslation(t.x, t.y, t.z)
+      .multiply(new THREE.Matrix4().makeRotationZ(t.rotZ));
+    const worldM = new THREE.Matrix4().multiplyMatrices(handGroup.matrixWorld, cardM);
+
+    for (const [cx, cy] of [[-hw, -hh], [hw, -hh], [-hw, hh], [hw, hh]]) {
+      const ndc = new THREE.Vector3(cx, cy, 0).applyMatrix4(worldM).project(cam);
+      assert(ndc.x >= -0.95 && ndc.x <= 0.95, `3D (${n}) card ${i} corner X out of frame: ${ndc.x.toFixed(3)}`);
+      assert(ndc.y >= -0.95 && ndc.y <= 0.85, `3D (${n}) card ${i} corner Y out of frame: ${ndc.y.toFixed(3)}`);
+    }
+
+    const idxNdc = new THREE.Vector3(-0.037, 0.056, 0).applyMatrix4(worldM).project(cam);
+    assert(idxNdc.x > prevIdxX, `3D (${n}) card ${i} top-left index screen X must strictly increase`);
+    prevIdxX = idxNdc.x;
+
+    const centerNdc = new THREE.Vector3(0, 0, 0).applyMatrix4(worldM).project(cam);
+    assert(thumbNdc.y < centerNdc.y, `3D (${n}) left-hand thumb must sit strictly below card ${i} center`);
+    assert(thumbNdc.y < idxNdc.y, `3D (${n}) left-hand thumb must sit strictly below card ${i} top-left index`);
+  }
+}
+
+assert(sceneJs.includes('_getOrCreateLeftHandGrip') && sceneJs.includes('computeLeftHandFanCardTransform'), 'scene.js missing left-hand grip/fan helpers');
+assert(css.includes('.m-hand-fan-stage') && css.includes('.m-left-hand-cue'), 'style.css missing mobile left-hand fan classes');
 
 console.log('ALL GAME RULES, ACOUSTICS, HAND TRACKING & VR/MR/MOBILE CHECKS PASSED!');
