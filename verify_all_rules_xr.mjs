@@ -245,7 +245,10 @@ assert(sceneJs.includes("const isTrick = this.activeGameType === 'BATAK';"), 'sc
 assert(css.includes('.mobile-played-stage'), '.mobile-played-stage styles missing in style.css');
 assert(css.includes('pointer-events: auto;') && css.includes('-webkit-overflow-scrolling: touch;'), 'mobile .played-cards-feed scrollability missing in style.css');
 assert(serverJs.includes("case 'KICK_PLAYER'") && serverJs.includes('KICKED_FROM_ROOM'), 'Server KICK_PLAYER protocol missing in server.js');
-assert(sw.includes('vr-kiraathane-v23'), 'Service worker cache must be bumped to v23');
+assert(sw.includes('vr-kiraathane-v24'), 'Service worker cache must be bumped to v24');
+assert(!audioJs.includes('cayci_caylar.m4a'), 'audio.js must not reference cayci_caylar.m4a');
+assert(!audioJs.includes('speechSynthesis'), 'audio.js must not use speechSynthesis for çaylar callout');
+assert(!fs.existsSync(path.join(ROOT, 'public/assets/cayci_caylar.m4a')), 'public/assets/cayci_caylar.m4a must be removed');
 const viteCfg = fs.readFileSync(path.join(ROOT, 'vite.config.js'), 'utf8');
 assert(viteCfg.includes('inlineDynamicImports: true'), 'vite.config.js must inline dynamic imports (PeerJS) to avoid separate bundler chunk 404s');
 assert(html.includes('id="avatar-picker-solo"'), 'avatar-picker-solo missing in index.html');

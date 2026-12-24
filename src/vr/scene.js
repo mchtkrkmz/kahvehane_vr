@@ -1156,32 +1156,18 @@ export class VRCardScene {
     // Kullanıcı isteği: Kahvecinin söyledikleri ekranda yazıyla gösterilmez.
   }
 
-  _speakCayciSpatial(now) {
-    if (!this.cayciAvatar || !this.cayciState) return;
-    const cx = this.cayciAvatar.position.x;
-    const cz = this.cayciAvatar.position.z;
-    const dx = cx;
-    const dz = cz - 0.95;
-    const dist = Math.hypot(dx, dz);
-    const pan = Math.max(-0.9, Math.min(0.9, cx / 3.5));
-    const distGain = Math.max(0.35, Math.min(1.12, 1.15 - dist * 0.12));
-
-    this.cayciState.speakingUntil = now + 3100;
-    this.cayciState.lastSpeakTime = now;
-    soundFx.speakCayciCall(pan, distGain);
+  _speakCayciSpatial() {
+    // Kullanıcı isteği: Arka planda "Çaylarrrr!" sesi kaldırıldı (sessiz mod).
   }
 
   summonCayciForTea() {
     if (!this.cayciAvatar || !this.cayciState) return;
-    const now = performance.now();
     const st = this.cayciState;
     const nearest = findNearestCayciNode(this.cayciAvatar.position.x, this.cayciAvatar.position.z);
     const pathToPlayer = findCayciPath(nearest, 5);
     st.pathQueue = pathToPlayer.length > 0 ? pathToPlayer : [5];
     st.mode = 'summoned';
     st.pauseUntil = 0;
-
-    this._speakCayciSpatial(now);
   }
 
   updateWalkingCayci(now = performance.now()) {
@@ -1297,9 +1283,6 @@ export class VRCardScene {
         } else {
           st.mode = 'pause';
           st.pauseUntil = now + 3800;
-          if (now - st.lastSpeakTime > 24000) {
-            this._speakCayciSpatial(now);
-          }
         }
       }
     }

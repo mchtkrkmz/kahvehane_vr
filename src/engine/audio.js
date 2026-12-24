@@ -48,33 +48,11 @@ class CardAudioEngine {
     if (this.ambianceEnabled && !this.speakerMuted && !this.ambianceNodes && this.ctx) {
       this.startKahvehaneAmbiance();
     }
-    if (this.ctx && !this.cayciAudioBuffer) {
-      this.loadCayciAudio();
-    }
     return this.ctx;
   }
 
   async loadCayciAudio() {
-    if (this.cayciAudioBuffer) return this.cayciAudioBuffer;
-    if (typeof window === 'undefined' || typeof fetch === 'undefined' || !this.ctx) return null;
-    if (this._cayciLoadPromise) return this._cayciLoadPromise;
-
-    this._cayciLoadPromise = (async () => {
-      try {
-        const resp = await fetch('./assets/cayci_caylar.m4a');
-        if (!resp.ok) return null;
-        const arrayBuf = await resp.arrayBuffer();
-        const decoded = await this.ctx.decodeAudioData(arrayBuf);
-        this.cayciAudioBuffer = decoded;
-        return decoded;
-      } catch {
-        return null;
-      } finally {
-        this._cayciLoadPromise = null;
-      }
-    })();
-
-    return this._cayciLoadPromise;
+    return null;
   }
 
   unlockAudio() {
@@ -848,93 +826,9 @@ class CardAudioEngine {
     setTimeout(() => this.playTeaGlassStir(), 350);
   }
 
-  _playCayciBuffer(buffer, pan = 0, distanceGain = 1.0) {
-    if (!this.ctx || !buffer || !this.enabled || this.speakerMuted) return false;
-    const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
-    if (nowMs < this._cayciPlayingUntil) return false;
-    this._cayciPlayingUntil = nowMs + 2800;
-
-    const t = this.ctx.currentTime;
-    const src = this.ctx.createBufferSource();
-    src.buffer = buffer;
-    src.playbackRate.setValueAtTime(0.98 + Math.random() * 0.04, t);
-
-    // Warm vocal presence peaking filter
-    const presence = this.ctx.createBiquadFilter();
-    presence.type = 'peaking';
-    presence.frequency.setValueAtTime(1800, t);
-    presence.Q.setValueAtTime(1.2, t);
-    presence.gain.setValueAtTime(2.5, t);
-
-    const panner = this.createPanner(pan);
-    const gainNode = this.ctx.createGain();
-    const clampedGain = Math.max(0.28, Math.min(1.15, distanceGain));
-    gainNode.gain.setValueAtTime(clampedGain, t);
-
-    // Dry path
-    src.connect(presence);
-    presence.connect(panner);
-    panner.connect(gainNode);
-    gainNode.connect(this._getOutputNode());
-
-    // Subtle short kıraathane room reflection
-    if (this.ctx.createDelay) {
-      const delay = this.ctx.createDelay(0.2);
-      delay.delayTime.setValueAtTime(0.055, t);
-      const wetGain = this.ctx.createGain();
-      wetGain.gain.setValueAtTime(0.16, t);
-      presence.connect(delay);
-      delay.connect(wetGain);
-      wetGain.connect(gainNode);
-    }
-
-    src.start(t);
-    return true;
-  }
-
-  // Çaycı Hüseyin Otantik Sesli Çağrı (YouTube wtRVj7tbf_g klibi + mekansal akustik)
-  speakCayciCall(arg1 = 0, distanceGain = 1.0) {
-    if (!this.enabled || this.speakerMuted) return false;
-    const pan = typeof arg1 === 'number' && Number.isFinite(arg1) ? arg1 : 0;
-    const fallbackText = typeof arg1 === 'string' && arg1.trim() ? arg1 : 'Çaylarrrrrrr!';
-
-    this.playCayciTrayClink(pan);
-
-    if (typeof window === 'undefined') {
-      return false;
-    }
-
-    this.initContext();
-    if (this.cayciAudioBuffer) {
-      return this._playCayciBuffer(this.cayciAudioBuffer, pan, distanceGain);
-    }
-
-    this.loadCayciAudio().then((buf) => {
-      if (buf) {
-        this._playCayciBuffer(buf, pan, distanceGain);
-        return;
-      }
-      // Fallback ONLY if a real Turkish ('tr') TTS voice is installed (no English fallback)
-      try {
-        if (!window.speechSynthesis || typeof SpeechSynthesisUtterance === 'undefined') return;
-        const synth = window.speechSynthesis;
-        if (synth.speaking) return;
-        const voices = synth.getVoices ? synth.getVoices() : [];
-        const trVoice = voices.find((v) => v.lang && v.lang.toLowerCase().startsWith('tr'));
-        if (!trVoice) return;
-        const utter = new SpeechSynthesisUtterance(fallbackText);
-        utter.voice = trVoice;
-        utter.lang = 'tr-TR';
-        utter.volume = Math.max(0, Math.min(1, this.volume));
-        utter.rate = 1.04;
-        utter.pitch = 1.08;
-        synth.speak(utter);
-      } catch {
-        // ignore
-      }
-    });
-
-    return true;
+  // Arka plan "Çaylarrrr!" sesli çağrısı kullanıcı isteğiyle kaldırıldı.
+  speakCayciCall() {
+    return false;
   }
 
   playPistiChime() {
