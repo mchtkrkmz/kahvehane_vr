@@ -124,7 +124,14 @@ export class NetworkManager {
   }
 
   async _createPeerInstance(peerId = undefined) {
-    const mod = await import('peerjs');
+    let mod;
+    try {
+      mod = await import('peerjs');
+    } catch (err) {
+      throw new Error(
+        `Oyun güncellendi veya bağlantı kesildi — lütfen sayfayı yenileyip tekrar deneyin. (${err?.message || 'Modül yüklenemedi'})`
+      );
+    }
     const PeerCtor = mod.Peer || mod.default?.Peer || mod.default;
     return new PeerCtor(peerId, {
       debug: 0,

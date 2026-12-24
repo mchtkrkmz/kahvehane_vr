@@ -245,7 +245,9 @@ assert(sceneJs.includes("const isTrick = this.activeGameType === 'BATAK';"), 'sc
 assert(css.includes('.mobile-played-stage'), '.mobile-played-stage styles missing in style.css');
 assert(css.includes('pointer-events: auto;') && css.includes('-webkit-overflow-scrolling: touch;'), 'mobile .played-cards-feed scrollability missing in style.css');
 assert(serverJs.includes("case 'KICK_PLAYER'") && serverJs.includes('KICKED_FROM_ROOM'), 'Server KICK_PLAYER protocol missing in server.js');
-assert(sw.includes('vr-kiraathane-v22'), 'Service worker cache must be bumped to v22');
+assert(sw.includes('vr-kiraathane-v23'), 'Service worker cache must be bumped to v23');
+const viteCfg = fs.readFileSync(path.join(ROOT, 'vite.config.js'), 'utf8');
+assert(viteCfg.includes('inlineDynamicImports: true'), 'vite.config.js must inline dynamic imports (PeerJS) to avoid separate bundler chunk 404s');
 assert(html.includes('id="avatar-picker-solo"'), 'avatar-picker-solo missing in index.html');
 
 console.log('5b. Verifying 21 Yeşilçam & Kıraathane avatars have unique real portrait photos...');
