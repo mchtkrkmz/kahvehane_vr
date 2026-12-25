@@ -245,13 +245,34 @@ assert(sceneJs.includes("const isTrick = this.activeGameType === 'BATAK';"), 'sc
 assert(css.includes('.mobile-played-stage'), '.mobile-played-stage styles missing in style.css');
 assert(css.includes('pointer-events: auto;') && css.includes('-webkit-overflow-scrolling: touch;'), 'mobile .played-cards-feed scrollability missing in style.css');
 assert(serverJs.includes("case 'KICK_PLAYER'") && serverJs.includes('KICKED_FROM_ROOM'), 'Server KICK_PLAYER protocol missing in server.js');
-assert(sw.includes('vr-kiraathane-v24'), 'Service worker cache must be bumped to v24');
+assert(sw.includes('vr-kiraathane-v25'), 'Service worker cache must be bumped to v25');
+assert(sw.includes('reqUrl.origin !== self.location.origin'), 'Service worker must bypass cross-origin Firebase requests');
 assert(!audioJs.includes('cayci_caylar.m4a'), 'audio.js must not reference cayci_caylar.m4a');
 assert(!audioJs.includes('speechSynthesis'), 'audio.js must not use speechSynthesis for çaylar callout');
 assert(!fs.existsSync(path.join(ROOT, 'public/assets/cayci_caylar.m4a')), 'public/assets/cayci_caylar.m4a must be removed');
 const viteCfg = fs.readFileSync(path.join(ROOT, 'vite.config.js'), 'utf8');
 assert(viteCfg.includes('inlineDynamicImports: true'), 'vite.config.js must inline dynamic imports (PeerJS) to avoid separate bundler chunk 404s');
 assert(html.includes('id="avatar-picker-solo"'), 'avatar-picker-solo missing in index.html');
+
+// Firebase Auth + Firestore shared user registry & admin permission panel checks
+assert(fs.existsSync(path.join(ROOT, 'firebase-applet-config.json')), 'firebase-applet-config.json missing');
+assert(fs.existsSync(path.join(ROOT, 'firebase-blueprint.json')), 'firebase-blueprint.json missing');
+assert(fs.existsSync(path.join(ROOT, 'firestore.rules')), 'firestore.rules missing');
+const fbConfig = JSON.parse(fs.readFileSync(path.join(ROOT, 'firebase-applet-config.json'), 'utf8'));
+assert(fbConfig.projectId && fbConfig.firestoreDatabaseId === 'kahvehane-vr-db', 'firebase-applet-config.json must bind to kahvehane-vr-db');
+const rulesSrc = fs.readFileSync(path.join(ROOT, 'firestore.rules'), 'utf8');
+assert(rulesSrc.startsWith("rules_version = '2';"), 'firestore.rules must start with rules_version = 2');
+assert(rulesSrc.includes('mchtkrkmz@gmail.com') && rulesSrc.includes('email_verified == true'), 'firestore.rules must gate admin by verified email');
+assert(rulesSrc.includes('isValidUser('), 'firestore.rules must define and call isValidUser');
+const firebaseJs = fs.readFileSync(path.join(ROOT, 'src/engine/db/firebase.js'), 'utf8');
+assert(firebaseJs.includes('getFirestore(app, firebaseConfig.firestoreDatabaseId)') && firebaseJs.includes('handleFirestoreError'), 'firebase.js must init named DB and structured error handler');
+const userDbJs = fs.readFileSync(path.join(ROOT, 'src/engine/db/userDatabase.js'), 'utf8');
+for (const sym of ['GoogleAuthProvider', 'signInWithPopup', 'listAllUsersForAdmin', 'subscribeAllUsersForAdmin', 'setUserAiAccess', 'subscribeAuth']) {
+  assert(userDbJs.includes(sym), `userDatabase.js missing ${sym}`);
+}
+for (const aid of ['btn-google-signin', 'admin-ai-panel', 'admin-users-list', 'input-admin-user-search', 'admin-users-stats']) {
+  assert(html.includes(`id="${aid}"`), `${aid} missing in index.html`);
+}
 
 console.log('5b. Verifying 21 Yeşilçam & Kıraathane avatars have unique real portrait photos...');
 const { AVAILABLE_AVATARS } = await import('./src/vr/avatars.js');

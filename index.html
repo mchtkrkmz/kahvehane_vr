@@ -681,35 +681,49 @@
     </div>
   </div>
 
-  <!-- User Profile & Authentication (Register / Login) Modal -->
+  <!-- User Profile & Authentication (Firebase Google Sign-In) Modal -->
   <div id="auth-modal" class="modal-overlay hidden">
-    <div class="modal-card interactive" style="max-width: 480px; max-height: 90dvh; overflow-y: auto;">
-      <div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid rgba(255,255,255,0.15); padding-bottom: 12px; margin-bottom: 16px;">
-        <h2 id="auth-modal-title" style="margin: 0; font-size: 1.3rem;">OYUNCU HESABI</h2>
+    <div class="modal-card interactive" style="max-width: 540px; width: 94%; max-height: 90dvh; overflow-y: auto;">
+      <div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid rgba(255,255,255,0.15); padding-bottom: 12px; margin-bottom: 14px;">
+        <h2 id="auth-modal-title" style="margin: 0; font-size: 1.25rem;">OYUNCU HESABI</h2>
         <button id="btn-close-auth-modal" class="glass-btn" style="padding: 4px 10px; font-size: 0.85rem;">✕</button>
       </div>
 
+      <!-- Feedback message (shared across signed-out and admin views) -->
+      <div id="auth-msg" style="font-size: 0.86rem; margin-bottom: 12px; padding: 9px 12px; border-radius: 10px; display: none; text-align: left;"></div>
+
       <!-- VIEW 1: Logged-in Profile Card -->
       <div id="auth-logged-in-view" class="hidden" style="text-align: center;">
-        <div id="auth-avatar-icon" style="font-size: 3.2rem; margin-bottom: 8px;">👤</div>
-        <div id="auth-user-name" style="font-size: 1.3rem; font-weight: 700; color: var(--accent-gold);">Oyuncu</div>
-        <div id="auth-user-email-display" style="font-size: 0.92rem; color: var(--text-muted); margin-bottom: 14px;"></div>
-        <div id="auth-vip-badge" class="badge-tag" style="display: none; margin-bottom: 14px; background: linear-gradient(135deg, #f59e0b, #d97706); color: #000; font-weight: 700;">
+        <div id="auth-avatar-icon" style="font-size: 3.1rem; margin-bottom: 8px;">👤</div>
+        <div id="auth-user-name" style="font-size: 1.25rem; font-weight: 700; color: var(--accent-gold);">Oyuncu</div>
+        <div id="auth-user-email-display" style="font-size: 0.9rem; color: #cbd5e1; margin-bottom: 12px; word-break: break-word; user-select: text;"></div>
+        <div id="auth-vip-badge" class="badge-tag" style="display: none; margin-bottom: 12px; background: linear-gradient(135deg, #f59e0b, #d97706); color: #000; font-weight: 700;">
           👑 YÖNETİCİ HESABI (TÜM OYUNLARDA AI &amp; YETKİ YÖNETİMİ AÇIK)
         </div>
-        <div id="auth-ai-granted-badge" class="badge-tag hidden" style="display: inline-block; margin-bottom: 14px; background: rgba(16, 185, 129, 0.2); color: #34d399; border: 1px solid #10b981;">
+        <div id="auth-ai-granted-badge" class="badge-tag hidden" style="display: inline-block; margin-bottom: 12px; background: rgba(16, 185, 129, 0.2); color: #34d399; border: 1px solid #10b981;">
           🤖 YAPAY ZEKA DESTEĞİ YETKİLİ (YÖNETİCİ ONAYLI)
         </div>
-        <div id="auth-regular-badge" class="badge-tag hidden" style="display: inline-block; margin-bottom: 14px; background: rgba(59, 130, 246, 0.2); color: #60a5fa; border: 1px solid #3b82f6;">
+        <div id="auth-regular-badge" class="badge-tag hidden" style="display: inline-block; margin-bottom: 12px; background: rgba(59, 130, 246, 0.2); color: #60a5fa; border: 1px solid #3b82f6;">
           🎮 ÜYE HESABI (Otomatik Dizme Açık)
         </div>
 
         <!-- Admin Panel: Grant/Revoke AI Access per Registered User (mchtkrkmz@gmail.com ONLY) -->
         <div id="admin-ai-panel" class="admin-ai-panel hidden">
           <div class="admin-ai-header">
-            <span>👑 ÜYE YAPAY ZEKA YETKİ YÖNETİMİ</span>
+            <span class="admin-ai-title">
+              👑 ÜYE YAPAY ZEKA YETKİ YÖNETİMİ
+              <span class="admin-live-dot" title="Tüm cihazlarla canlı senkronize">● Canlı</span>
+            </span>
             <button id="btn-refresh-admin-users" class="glass-btn" style="padding: 4px 10px; font-size: 0.76rem;">🔄 Yenile</button>
           </div>
+          <div id="admin-users-stats" class="admin-users-stats">👥 Üyeler yükleniyor...</div>
+          <input
+            type="search"
+            id="input-admin-user-search"
+            class="glass-input admin-search-input"
+            placeholder="İsim veya e-posta ara..."
+            autocomplete="off"
+          />
           <div id="admin-users-list" class="admin-users-list"></div>
         </div>
 
@@ -720,49 +734,31 @@
         </div>
       </div>
 
-      <!-- VIEW 2: Auth Forms (Register / Login Tabs) -->
-      <div id="auth-forms-container">
-        <!-- Auth Tabs -->
-        <div class="mp-tabs">
-          <button id="tab-auth-login" class="mp-tab active">Giriş Yap</button>
-          <button id="tab-auth-register" class="mp-tab">Üye Ol</button>
-        </div>
+      <!-- VIEW 2: Google Sign-In -->
+      <div id="auth-forms-container" style="text-align: center;">
+        <div style="font-size: 2.6rem; margin-bottom: 8px;">☕</div>
+        <p style="font-size: 0.92rem; color: #cbd5e1; line-height: 1.5; margin: 0 0 18px 0;">
+          Google hesabınızla tek tıkla giriş yapın veya üye olun.<br />
+          <span style="font-size: 0.82rem; color: #94a3b8;">
+            Üyeliğiniz tüm telefon, bilgisayar ve Quest 3 cihazlarında ortak bulut veritabanında saklanır.
+            Yönetici onay verdiğinde Yapay Zeka Asistanı anında açılır.
+          </span>
+        </p>
 
-        <!-- Feedback message -->
-        <div id="auth-msg" style="font-size: 0.88rem; margin-bottom: 12px; padding: 8px 12px; border-radius: 8px; display: none;"></div>
+        <button id="btn-google-signin" type="button" class="btn-google-signin">
+          <svg width="20" height="20" viewBox="0 0 48 48" aria-hidden="true">
+            <path fill="#FFC107" d="M43.611 20.083H42V20H24v8h11.303c-1.649 4.657-6.08 8-11.303 8c-6.627 0-12-5.373-12-12s5.373-12 12-12c3.059 0 5.842 1.154 7.961 3.039l5.657-5.657C34.046 6.053 29.268 4 24 4C12.955 4 4 12.955 4 24s8.955 20 20 20s20-8.955 20-20c0-1.341-.138-2.65-.389-3.917z"/>
+            <path fill="#FF3D00" d="M6.306 14.691l6.571 4.819C14.655 15.108 18.961 12 24 12c3.059 0 5.842 1.154 7.961 3.039l5.657-5.657C34.046 6.053 29.268 4 24 4C16.318 4 9.656 8.337 6.306 14.691z"/>
+            <path fill="#4CAF50" d="M24 44c5.166 0 9.86-1.977 13.409-5.192l-6.19-5.238A11.91 11.91 0 0 1 24 36c-5.202 0-9.619-3.317-11.283-7.946l-6.522 5.025C9.505 39.556 16.227 44 24 44z"/>
+            <path fill="#1976D2" d="M43.611 20.083H42V20H24v8h11.303a12.04 12.04 0 0 1-4.087 5.571l.003-.002l6.19 5.238C36.971 39.205 44 34 44 24c0-1.341-.138-2.65-.389-3.917z"/>
+          </svg>
+          <span>Google ile Giriş Yap / Üye Ol</span>
+        </button>
 
-        <!-- Login Form -->
-        <div id="view-auth-login">
-          <div style="margin-bottom: 14px;">
-            <label class="form-label">E-Posta Adresi</label>
-            <input type="email" id="input-login-email" class="glass-input" placeholder="ornek@gmail.com" />
-          </div>
-          <div style="margin-bottom: 18px;">
-            <label class="form-label">Şifre</label>
-            <input type="password" id="input-login-password" class="glass-input" placeholder="••••••••" />
-          </div>
-          <button id="btn-login-submit" class="glass-btn primary" style="width: 100%; justify-content: center; padding: 12px; font-size: 1rem;">
-            🔐 Giriş Yap
-          </button>
-        </div>
-
-        <!-- Register Form -->
-        <div id="view-auth-register" class="hidden">
-          <div style="margin-bottom: 14px;">
-            <label class="form-label">Adınız ve Soyadınız</label>
-            <input type="text" id="input-reg-name" class="glass-input" placeholder="Örn: Mücahit Korkmaz" />
-          </div>
-          <div style="margin-bottom: 14px;">
-            <label class="form-label">E-Posta Adresi</label>
-            <input type="email" id="input-reg-email" class="glass-input" placeholder="ornek@gmail.com" />
-          </div>
-          <div style="margin-bottom: 18px;">
-            <label class="form-label">Şifre</label>
-            <input type="password" id="input-reg-password" class="glass-input" placeholder="En az 4 karakter" />
-          </div>
-          <button id="btn-reg-submit" class="glass-btn primary" style="width: 100%; justify-content: center; padding: 12px; font-size: 1rem;">
-            ✨ Üyeliği Oluştur ve Başla
-          </button>
+        <div id="auth-open-browser-wrap" class="hidden" style="margin-top: 12px;">
+          <a id="auth-open-browser-link" class="glass-btn" href="#" target="_blank" rel="noopener noreferrer" style="width: 100%; justify-content: center; padding: 10px 14px; font-size: 0.85rem; text-decoration: none;">
+            🌐 Tarayıcıda Aç ve Giriş Yap
+          </a>
         </div>
       </div>
     </div>

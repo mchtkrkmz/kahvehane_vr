@@ -1,0 +1,81 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "User Profile",
+      "description": "Registered Kahvehane VR member profile and admin-managed AI assistant permission state.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID matching the document ID (immutable).",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "name": {
+          "type": "string",
+          "description": "Member display name shown in game lobbies and admin console.",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "email": {
+          "type": "string",
+          "description": "Lowercase verified Google account email address (immutable, visible only to owner and bootstrapped admin).",
+          "minLength": 3,
+          "maxLength": 320,
+          "pattern": "^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+[.][a-zA-Z]{2,}$"
+        },
+        "avatarId": {
+          "type": "string",
+          "description": "Selected Kıraathane/Yeşilçam avatar identifier.",
+          "minLength": 1,
+          "maxLength": 40,
+          "pattern": "^[a-z0-9_-]+$"
+        },
+        "photoURL": {
+          "type": "string",
+          "description": "Optional Google profile photo URL (http/https) or empty string.",
+          "maxLength": 2048
+        },
+        "role": {
+          "type": "string",
+          "description": "Account role (immutable): ADMIN only for bootstrapped admin email, PLAYER for all others.",
+          "enum": ["ADMIN", "PLAYER"]
+        },
+        "aiAccess": {
+          "type": "boolean",
+          "description": "Whether the member is authorized to use the AI advisor (toggled only by admin)."
+        },
+        "createdAt": {
+          "type": "timestamp",
+          "description": "Server timestamp when the member profile was created (immutable)."
+        },
+        "lastSeenAt": {
+          "type": "timestamp",
+          "description": "Server timestamp of the member's most recent sign-in/session sync."
+        },
+        "updatedAt": {
+          "type": "timestamp",
+          "description": "Server timestamp of the most recent profile or permission update."
+        }
+      },
+      "required": [
+        "uid",
+        "name",
+        "email",
+        "avatarId",
+        "photoURL",
+        "role",
+        "aiAccess",
+        "createdAt",
+        "lastSeenAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": "UserProfile",
+      "description": "Private member profile documents readable by their owner or the bootstrapped admin, listable only by the admin."
+    }
+  }
+}

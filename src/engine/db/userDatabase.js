@@ -1,459 +1,380 @@
-// Hybrid Server-Backed & Offline IndexedDB User Database Engine for VR Kıraathane
-// Strictly enforces: only ADMIN_EMAIL (mchtkrkmz@gmail.com) has built-in AI & Admin delegation powers.
+// Firebase Auth (Google Sign-In) & Shared Firestore User Registry for Kahvehane VR.
+// Strictly enforces: only verified ADMIN_EMAIL (mchtkrkmz@gmail.com) can list members and grant/revoke AI access.
+
+import {
+  GoogleAuthProvider,
+  onAuthStateChanged,
+  signInWithPopup,
+  signOut,
+} from 'firebase/auth';
+import {
+  collection,
+  doc,
+  getDoc,
+  getDocs,
+  onSnapshot,
+  orderBy,
+  query,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+} from 'firebase/firestore';
+import { auth, db, handleFirestoreError, OperationType } from './firebase.js';
 
 export const ADMIN_EMAIL = 'mchtkrkmz@gmail.com';
 
-export class UserDatabaseEngine {
-  constructor() {
-    this.dbName = 'VR_KIRAATHANE_DB';
-    this.dbVersion = 1;
-    this.db = null;
-    this.isReady = false;
-    this.initPromise = this.init();
-  }
+function sanitizeDisplayName(rawName, email) {
+  const fallback = (email || '').split('@')[0] || 'Oyuncu';
+  const cleaned = String(rawName || fallback).trim().replace(/\s+/g, ' ');
+  return (cleaned || 'Oyuncu').slice(0, 100);
+}
 
-  async init() {
-    return new Promise((resolve) => {
-      if (typeof window === 'undefined' || !window.indexedDB) {
-        this.isReady = true;
-        resolve(null);
-        return;
-      }
+function sanitizeAvatarId(rawAvatarId) {
+  const cleaned = String(rawAvatarId || 'dayi')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]/g, '');
+  if (cleaned.length >= 1 && cleaned.length <= 40) return cleaned;
+  return 'dayi';
+}
 
-      try {
-        const request = window.indexedDB.open(this.dbName, this.dbVersion);
+function sanitizePhotoUrl(rawUrl) {
+  const str = String(rawUrl || '').trim();
+  if (!str || str.length > 2048) return '';
+  if (str.startsWith('https://') || str.startsWith('http://')) return str;
+  return '';
+}
 
-        request.onerror = () => {
-          this.isReady = true;
-          resolve(null);
-        };
-
-        request.onupgradeneeded = (e) => {
-          const db = e.target.result;
-          if (!db.objectStoreNames.contains('users')) {
-            const userStore = db.createObjectStore('users', { keyPath: 'email' });
-            userStore.createIndex('name', 'name', { unique: false });
-            userStore.createIndex('role', 'role', { unique: false });
-            userStore.createIndex('createdAt', 'createdAt', { unique: false });
-          }
-
-          if (!db.objectStoreNames.contains('match_history')) {
-            const historyStore = db.createObjectStore('match_history', { keyPath: 'id', autoIncrement: true });
-            historyStore.createIndex('userEmail', 'userEmail', { unique: false });
-            historyStore.createIndex('gameType', 'gameType', { unique: false });
-            historyStore.createIndex('timestamp', 'timestamp', { unique: false });
-          }
-        };
-
-        request.onsuccess = (e) => {
-          this.db = e.target.result;
-          this.isReady = true;
-          resolve(this.db);
-        };
-      } catch {
-        this.isReady = true;
-        resolve(null);
-      }
-    });
-  }
-
-  async hashPassword(password, salt = 'vr_kiraathane_salt_2026') {
+function toIsoStringSafe(ts) {
+  if (!ts) return null;
+  if (typeof ts.toDate === 'function') {
     try {
-      if (typeof window !== 'undefined' && window.crypto && window.crypto.subtle) {
-        const enc = new TextEncoder();
-        const keyData = enc.encode(password + salt);
-        const hashBuffer = await window.crypto.subtle.digest('SHA-256', keyData);
-        const hashArray = Array.from(new Uint8Array(hashBuffer));
-        return hashArray.map((b) => b.toString(16).padStart(2, '0')).join('');
-      }
-    } catch {
-      // Fallback
-    }
-    let hash = 0;
-    const str = password + salt;
-    for (let i = 0; i < str.length; i++) {
-      hash = (hash << 5) - hash + str.charCodeAt(i);
-      hash |= 0;
-    }
-    return Math.abs(hash).toString(16);
-  }
-
-  _resolveApiUrl(pathUrl) {
-    const customUrl =
-      typeof localStorage !== 'undefined' ? (localStorage.getItem('vr52_server_url') || '').trim() : '';
-    if (customUrl) {
-      let origin = customUrl;
-      if (origin.startsWith('ws://')) origin = 'http://' + origin.slice(7);
-      else if (origin.startsWith('wss://')) origin = 'https://' + origin.slice(8);
-      else if (!origin.startsWith('http://') && !origin.startsWith('https://')) origin = 'https://' + origin;
-      origin = origin.replace(/\/ws\/?$/i, '').replace(/\/+$/, '');
-      return `${origin}${pathUrl}`;
-    }
-    if (typeof window !== 'undefined' && window.location) {
-      const { protocol, hostname } = window.location;
-      if (
-        protocol === 'file:' ||
-        /(\.github\.io|\.netlify\.app|\.vercel\.app|\.pages\.dev)$/i.test(hostname || '')
-      ) {
-        const err = new Error('STATIC_HOST_OFFLINE_AUTH');
-        err.isNetwork = true;
-        throw err;
-      }
-    }
-    return pathUrl;
-  }
-
-  async _apiRequest(pathUrl, options = {}) {
-    if (typeof fetch === 'undefined') {
-      const err = new Error('NO_FETCH');
-      err.isNetwork = true;
-      throw err;
-    }
-    const targetUrl = this._resolveApiUrl(pathUrl);
-    try {
-      const headers = { ...(options.headers || {}) };
-      if (options.body && !headers['Content-Type']) {
-        headers['Content-Type'] = 'application/json';
-      }
-      const resp = await fetch(targetUrl, { ...options, headers });
-      const contentType = resp.headers?.get?.('content-type') || '';
-      const data = contentType.includes('application/json') ? await resp.json().catch(() => ({})) : {};
-      if (!resp.ok) {
-        const err = new Error(data.error || `HTTP ${resp.status}`);
-        err.status = resp.status;
-        if (
-          resp.status === 404 ||
-          resp.status === 405 ||
-          resp.status === 501 ||
-          resp.status === 502 ||
-          resp.status === 503 ||
-          !contentType.includes('application/json')
-        ) {
-          err.isNetwork = true;
-        }
-        throw err;
-      }
-      return data;
-    } catch (err) {
-      if (typeof err.status === 'number' && !err.isNetwork) throw err;
-      err.isNetwork = true;
-      throw err;
-    }
-  }
-
-  // Register a new member (requires explicit signup even for ADMIN_EMAIL)
-  async registerUser(name, email, password, avatarId = 'dayi') {
-    const normalizedEmail = String(email || '').trim().toLowerCase();
-
-    try {
-      const res = await this._apiRequest('/api/auth/register', {
-        method: 'POST',
-        body: JSON.stringify({ name: name.trim(), email: normalizedEmail, password, avatarId }),
-      });
-      if (res?.user) {
-        const userWithToken = { ...res.user, token: res.token || null };
-        await this.saveUserDirect(userWithToken);
-        this.saveSession(userWithToken);
-        return userWithToken;
-      }
-    } catch (err) {
-      if (!err.isNetwork) throw err;
-    }
-
-    // Offline fallback ONLY when backend is unreachable
-    const existing = await this.getUser(normalizedEmail);
-    if (existing) {
-      throw new Error('Bu e-posta adresiyle kayıtlı bir üyelik zaten mevcut!');
-    }
-
-    const passwordHash = await this.hashPassword(password);
-    const isAdmin = normalizedEmail === ADMIN_EMAIL;
-
-    const newUser = {
-      name: name.trim(),
-      email: normalizedEmail,
-      passwordHash,
-      avatarId,
-      role: isAdmin ? 'ADMIN' : 'PLAYER',
-      isAdmin,
-      aiAccess: isAdmin,
-      createdAt: new Date().toISOString(),
-      stats: { gamesPlayed: 0, wins: 0, okeyWins: 0, batakWins: 0, pistiWins: 0 },
-    };
-
-    await this.saveUserDirect(newUser);
-    this.saveSession(newUser);
-    return newUser;
-  }
-
-  // Login member (strict password verification — zero hardcoded backdoor)
-  async loginUser(email, password) {
-    const normalizedEmail = String(email || '').trim().toLowerCase();
-
-    try {
-      const res = await this._apiRequest('/api/auth/login', {
-        method: 'POST',
-        body: JSON.stringify({ email: normalizedEmail, password }),
-      });
-      if (res?.user) {
-        const userWithToken = { ...res.user, token: res.token || null };
-        await this.saveUserDirect(userWithToken);
-        this.saveSession(userWithToken);
-        return userWithToken;
-      }
-    } catch (err) {
-      if (!err.isNetwork) throw err;
-    }
-
-    // Offline fallback ONLY when backend is unreachable
-    const user = await this.getUser(normalizedEmail);
-    if (!user) {
-      throw new Error('Bu e-posta adresi ile kayıtlı üye bulunamadı. Lütfen "Üye Ol" sekmesinden kayıt olun.');
-    }
-
-    const inputHash = await this.hashPassword(password);
-    const isMatch = user.passwordHash === inputHash || (user.password && user.password === password);
-    if (!isMatch) {
-      throw new Error('Hatalı şifre girdiniz! Lütfen tekrar deneyin.');
-    }
-
-    const sanitized = {
-      ...user,
-      isAdmin: normalizedEmail === ADMIN_EMAIL,
-      aiAccess: normalizedEmail === ADMIN_EMAIL ? true : Boolean(user.aiAccess),
-    };
-    this.saveSession(sanitized);
-    return sanitized;
-  }
-
-  // Validate active session against server and sync latest aiAccess
-  async refreshSession() {
-    const cached = this.getActiveSession();
-    if (!cached || !cached.email) return null;
-
-    if (cached.token) {
-      try {
-        const res = await this._apiRequest('/api/auth/me', {
-          method: 'GET',
-          headers: { Authorization: `Bearer ${cached.token}` },
-        });
-        if (res?.user) {
-          const updated = { ...res.user, token: cached.token };
-          await this.saveUserDirect(updated);
-          this.saveSession(updated);
-          return updated;
-        }
-      } catch (err) {
-        if (err.status === 401) {
-          this.clearSession();
-          return null;
-        }
-      }
-    }
-
-    // Offline refresh from local store
-    const localUser = await this.getUser(cached.email);
-    if (localUser) {
-      const merged = {
-        ...cached,
-        name: localUser.name || cached.name,
-        isAdmin: cached.email.toLowerCase() === ADMIN_EMAIL,
-        aiAccess: cached.email.toLowerCase() === ADMIN_EMAIL ? true : Boolean(localUser.aiAccess),
-      };
-      this.saveSession(merged);
-      return merged;
-    }
-    return cached;
-  }
-
-  // Admin Only: list all registered members
-  async listAllUsersForAdmin() {
-    const session = this.getActiveSession();
-    if (!session || session.email?.toLowerCase() !== ADMIN_EMAIL) {
-      throw new Error('Bu işlem için yalnızca yönetici yetkilidir.');
-    }
-
-    if (session.token) {
-      try {
-        const res = await this._apiRequest('/api/admin/users', {
-          method: 'GET',
-          headers: { Authorization: `Bearer ${session.token}` },
-        });
-        if (Array.isArray(res?.users)) {
-          return res.users;
-        }
-      } catch (err) {
-        if (!err.isNetwork) throw err;
-      }
-    }
-
-    return this.getAllUsersFromLocalStorage().map((u) => ({
-      name: u.name,
-      email: u.email,
-      role: u.email?.toLowerCase() === ADMIN_EMAIL ? 'ADMIN' : 'PLAYER',
-      isAdmin: u.email?.toLowerCase() === ADMIN_EMAIL,
-      aiAccess: u.email?.toLowerCase() === ADMIN_EMAIL ? true : Boolean(u.aiAccess),
-    }));
-  }
-
-  // Admin Only: grant or revoke AI access for a member
-  async setUserAiAccess(targetEmail, enabled) {
-    const session = this.getActiveSession();
-    if (!session || session.email?.toLowerCase() !== ADMIN_EMAIL) {
-      throw new Error('Bu işlem için yalnızca yönetici yetkilidir.');
-    }
-    const normTarget = String(targetEmail || '').trim().toLowerCase();
-
-    if (session.token) {
-      try {
-        const res = await this._apiRequest('/api/admin/set-ai-access', {
-          method: 'POST',
-          headers: { Authorization: `Bearer ${session.token}` },
-          body: JSON.stringify({ email: normTarget, aiAccess: Boolean(enabled) }),
-        });
-        if (res?.user) {
-          await this.saveUserDirect(res.user);
-          return res.user;
-        }
-      } catch (err) {
-        if (!err.isNetwork) throw err;
-      }
-    }
-
-    const user = await this.getUser(normTarget);
-    if (!user) throw new Error('Üye bulunamadı.');
-    user.aiAccess = Boolean(enabled);
-    await this.saveUserDirect(user);
-    return user;
-  }
-
-  async getUser(email) {
-    const normalizedEmail = String(email || '').trim().toLowerCase();
-    if (!normalizedEmail) return null;
-
-    const localUser = this.getUserFromLocalStorage(normalizedEmail);
-    if (localUser) return localUser;
-
-    if (this.db) {
-      return new Promise((resolve) => {
-        const timeout = setTimeout(() => {
-          resolve(this.getUserFromLocalStorage(normalizedEmail));
-        }, 800);
-
-        try {
-          const transaction = this.db.transaction(['users'], 'readonly');
-          const store = transaction.objectStore('users');
-          const request = store.get(normalizedEmail);
-          request.onsuccess = () => {
-            clearTimeout(timeout);
-            resolve(request.result || this.getUserFromLocalStorage(normalizedEmail));
-          };
-          request.onerror = () => {
-            clearTimeout(timeout);
-            resolve(this.getUserFromLocalStorage(normalizedEmail));
-          };
-        } catch {
-          clearTimeout(timeout);
-          resolve(this.getUserFromLocalStorage(normalizedEmail));
-        }
-      });
-    }
-
-    return null;
-  }
-
-  async saveUserDirect(user) {
-    if (!user || !user.email) return;
-    if (typeof localStorage !== 'undefined') {
-      try {
-        const list = this.getAllUsersFromLocalStorage();
-        const idx = list.findIndex((u) => u.email.toLowerCase() === user.email.toLowerCase());
-        if (idx >= 0) {
-          list[idx] = { ...list[idx], ...user };
-        } else {
-          list.push(user);
-        }
-        localStorage.setItem('vr_registered_users', JSON.stringify(list));
-      } catch {
-        // ignore
-      }
-    }
-
-    if (this.db) {
-      try {
-        const transaction = this.db.transaction(['users'], 'readwrite');
-        const store = transaction.objectStore('users');
-        store.put(user);
-      } catch {
-        // ignore
-      }
-    }
-  }
-
-  getUserFromLocalStorage(email) {
-    const list = this.getAllUsersFromLocalStorage();
-    return list.find((u) => u.email.toLowerCase() === email.toLowerCase()) || null;
-  }
-
-  getAllUsersFromLocalStorage() {
-    if (typeof localStorage === 'undefined') return [];
-    try {
-      return JSON.parse(localStorage.getItem('vr_registered_users') || '[]');
-    } catch {
-      return [];
-    }
-  }
-
-  saveSession(user) {
-    if (typeof localStorage === 'undefined' || !user?.email) return;
-    const email = String(user.email).trim().toLowerCase();
-    const isAdmin = email === ADMIN_EMAIL;
-    const safeSession = {
-      name: user.name,
-      email,
-      avatarId: user.avatarId || 'dayi',
-      role: isAdmin ? 'ADMIN' : 'PLAYER',
-      isAdmin,
-      aiAccess: isAdmin ? true : Boolean(user.aiAccess),
-      token: user.token || null,
-      stats: user.stats || {},
-    };
-    localStorage.setItem('vr_kiraathane_active_user', JSON.stringify(safeSession));
-  }
-
-  getActiveSession() {
-    if (typeof localStorage === 'undefined') return null;
-    try {
-      return JSON.parse(localStorage.getItem('vr_kiraathane_active_user') || 'null');
+      return ts.toDate().toISOString();
     } catch {
       return null;
     }
   }
+  if (typeof ts === 'string') return ts;
+  if (ts instanceof Date) return ts.toISOString();
+  return null;
+}
 
-  clearSession() {
-    if (typeof localStorage === 'undefined') return;
-    localStorage.removeItem('vr_kiraathane_active_user');
+export function getStandaloneAuthUrl() {
+  if (typeof window === 'undefined' || !window.location) return '';
+  const standaloneUrl = new URL(window.location.href);
+  if (standaloneUrl.hostname === '127.0.0.1') {
+    standaloneUrl.hostname = 'localhost';
+  }
+  return standaloneUrl.toString();
+}
+
+export function mapAuthError(err) {
+  const code = err?.code || '';
+  let message = err?.message || 'Google ile giriş başarısız oldu.';
+  let showOpenInBrowser = false;
+
+  if (code === 'auth/popup-blocked') {
+    message = 'Tarayıcı açılır pencereyi (popup) engelledi. Lütfen popup izni verin veya harici tarayıcıda açın.';
+    showOpenInBrowser = true;
+  } else if (code === 'auth/popup-closed-by-user') {
+    message = 'Giriş penceresi tamamlanmadan kapatıldı. Tekrar deneyin.';
+    showOpenInBrowser = true;
+  } else if (code === 'auth/cancelled-popup-request') {
+    message = 'Önceki giriş isteği iptal edildi. Lütfen tekrar deneyin.';
+    showOpenInBrowser = true;
+  } else if (code === 'auth/unauthorized-domain') {
+    message =
+      'Bu alan adı Firebase Auth için henüz yetkilendirilmemiş veya yayılma sürecinde (yaklaşık 60 sn). Sayfayı yenileyip tekrar deneyin.';
+    showOpenInBrowser = true;
+  } else if (code === 'auth/network-request-failed') {
+    message = 'Ağ bağlantısı kurulamadı. İnternet bağlantınızı kontrol edip tekrar deneyin.';
+  } else if (code === 'auth/account-exists-with-different-credential') {
+    message = 'Bu e-posta adresi farklı bir giriş yöntemiyle ilişkili.';
   }
 
-  async recordGameResult(userEmail, gameType, won = false) {
-    if (!userEmail) return;
-    const user = await this.getUser(userEmail);
-    if (!user) return;
+  const out = new Error(message);
+  out.code = code;
+  out.showOpenInBrowser = showOpenInBrowser;
+  return out;
+}
 
-    if (!user.stats) {
-      user.stats = { gamesPlayed: 0, wins: 0, okeyWins: 0, batakWins: 0, pistiWins: 0 };
+function formatUserDoc(data, fallbackUid, authUser = null) {
+  const email = String(data?.email || authUser?.email || '').trim().toLowerCase();
+  const emailVerified = authUser ? authUser.emailVerified === true : true;
+  const isAdmin = email === ADMIN_EMAIL && emailVerified;
+  return {
+    uid: data?.uid || fallbackUid,
+    name: data?.name || sanitizeDisplayName(authUser?.displayName, email),
+    email,
+    emailVerified,
+    avatarId: sanitizeAvatarId(data?.avatarId || 'dayi'),
+    photoURL: sanitizePhotoUrl(data?.photoURL || authUser?.photoURL || ''),
+    role: isAdmin ? 'ADMIN' : data?.role === 'ADMIN' ? 'ADMIN' : 'PLAYER',
+    isAdmin,
+    aiAccess: isAdmin ? true : Boolean(data?.aiAccess),
+    createdAt: toIsoStringSafe(data?.createdAt),
+    lastSeenAt: toIsoStringSafe(data?.lastSeenAt),
+    updatedAt: toIsoStringSafe(data?.updatedAt),
+  };
+}
+
+export class UserDatabaseEngine {
+  constructor() {
+    this._currentUser = null;
+    this._authUnsub = null;
+    this._userDocUnsub = null;
+    this._ensureInFlight = new Map();
+    this._preferredAvatarId = 'dayi';
+  }
+
+  _isVerifiedAdminAuthUser(fbUser) {
+    return Boolean(
+      fbUser &&
+        typeof fbUser.email === 'string' &&
+        fbUser.email.trim().toLowerCase() === ADMIN_EMAIL &&
+        fbUser.emailVerified === true
+    );
+  }
+
+  getActiveSession() {
+    return this._currentUser;
+  }
+
+  async _ensureUserProfile(fbUser, preferredAvatarId = null) {
+    if (!fbUser?.uid) return null;
+    const email = String(fbUser.email || '').trim().toLowerCase();
+    if (!email || fbUser.emailVerified !== true) {
+      throw new Error('Google hesabınızın e-posta adresi doğrulanmış olmalıdır.');
     }
 
-    user.stats.gamesPlayed = (user.stats.gamesPlayed || 0) + 1;
-    if (won) {
-      user.stats.wins = (user.stats.wins || 0) + 1;
-      if (gameType === 'OKEY' || gameType === 'OKEY101') user.stats.okeyWins = (user.stats.okeyWins || 0) + 1;
-      if (gameType === 'BATAK') user.stats.batakWins = (user.stats.batakWins || 0) + 1;
-      if (gameType === 'PISTI') user.stats.pistiWins = (user.stats.pistiWins || 0) + 1;
+    if (this._ensureInFlight.has(fbUser.uid)) {
+      return this._ensureInFlight.get(fbUser.uid);
     }
 
-    await this.saveUserDirect(user);
-    this.saveSession(user);
+    const work = (async () => {
+      const userPath = `users/${fbUser.uid}`;
+      const userRef = doc(db, 'users', fbUser.uid);
+      const safeName = sanitizeDisplayName(fbUser.displayName, email);
+      const safePhoto = sanitizePhotoUrl(fbUser.photoURL);
+      const safeAvatar = sanitizeAvatarId(preferredAvatarId || this._preferredAvatarId || 'dayi');
+      const isAdmin = email === ADMIN_EMAIL && fbUser.emailVerified === true;
+
+      let snap;
+      try {
+        snap = await getDoc(userRef);
+      } catch (err) {
+        handleFirestoreError(err, OperationType.GET, userPath);
+      }
+
+      if (!snap.exists()) {
+        const payload = {
+          uid: fbUser.uid,
+          name: safeName,
+          email,
+          avatarId: safeAvatar,
+          photoURL: safePhoto,
+          role: isAdmin ? 'ADMIN' : 'PLAYER',
+          aiAccess: isAdmin,
+          createdAt: serverTimestamp(),
+          lastSeenAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        };
+        try {
+          await setDoc(userRef, payload);
+        } catch (err) {
+          handleFirestoreError(err, OperationType.CREATE, userPath);
+        }
+      } else {
+        const existing = snap.data() || {};
+        const patch = {
+          lastSeenAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        };
+        if (safeName && safeName !== existing.name) {
+          patch.name = safeName;
+        }
+        if (safePhoto !== (existing.photoURL || '')) {
+          patch.photoURL = safePhoto;
+        }
+        try {
+          await updateDoc(userRef, patch);
+        } catch (err) {
+          handleFirestoreError(err, OperationType.UPDATE, userPath);
+        }
+      }
+
+      let freshSnap;
+      try {
+        freshSnap = await getDoc(userRef);
+      } catch (err) {
+        handleFirestoreError(err, OperationType.GET, userPath);
+      }
+
+      return freshSnap?.exists() ? formatUserDoc(freshSnap.data(), fbUser.uid, fbUser) : null;
+    })();
+
+    this._ensureInFlight.set(fbUser.uid, work);
+    try {
+      return await work;
+    } finally {
+      this._ensureInFlight.delete(fbUser.uid);
+    }
+  }
+
+  /**
+   * Subscribes to Firebase Auth state changes and keeps the active member's
+   * own Firestore profile synchronized in real time (so admin AI toggles take effect live).
+   */
+  subscribeAuth(onUserChange) {
+    this._authUnsub?.();
+    this._userDocUnsub?.();
+    this._userDocUnsub = null;
+
+    this._authUnsub = onAuthStateChanged(auth, async (fbUser) => {
+      this._userDocUnsub?.();
+      this._userDocUnsub = null;
+
+      if (!fbUser) {
+        this._currentUser = null;
+        onUserChange?.(null);
+        return;
+      }
+
+      try {
+        const profile = await this._ensureUserProfile(fbUser);
+        if (!auth.currentUser || auth.currentUser.uid !== fbUser.uid) return;
+        this._currentUser = profile;
+        onUserChange?.(profile);
+      } catch (err) {
+        console.error('Auth profile sync failed:', err);
+        this._currentUser = null;
+        onUserChange?.(null, err);
+        return;
+      }
+
+      const userPath = `users/${fbUser.uid}`;
+      this._userDocUnsub = onSnapshot(
+        doc(db, 'users', fbUser.uid),
+        (docSnap) => {
+          if (!auth.currentUser || auth.currentUser.uid !== fbUser.uid) return;
+          if (!docSnap.exists()) return;
+          const updated = formatUserDoc(docSnap.data(), fbUser.uid, auth.currentUser);
+          this._currentUser = updated;
+          onUserChange?.(updated);
+        },
+        (err) => {
+          try {
+            handleFirestoreError(err, OperationType.GET, userPath);
+          } catch (formatted) {
+            console.error(formatted);
+          }
+        }
+      );
+    });
+
+    return () => {
+      this._authUnsub?.();
+      this._authUnsub = null;
+      this._userDocUnsub?.();
+      this._userDocUnsub = null;
+    };
+  }
+
+  async signInWithGoogle(preferredAvatarId = 'dayi') {
+    this._preferredAvatarId = sanitizeAvatarId(preferredAvatarId);
+
+    if (typeof window !== 'undefined' && window.location) {
+      const standaloneUrl = new URL(window.location.href);
+      if (standaloneUrl.hostname === '127.0.0.1') {
+        standaloneUrl.hostname = 'localhost';
+        window.location.replace(standaloneUrl.toString());
+        return null;
+      }
+    }
+
+    const provider = new GoogleAuthProvider();
+    provider.setCustomParameters({ prompt: 'select_account' });
+
+    let cred;
+    try {
+      cred = await signInWithPopup(auth, provider);
+    } catch (err) {
+      throw mapAuthError(err);
+    }
+
+    const profile = await this._ensureUserProfile(cred.user, this._preferredAvatarId);
+    this._currentUser = profile;
+    return profile;
+  }
+
+  async signOutUser() {
+    this._userDocUnsub?.();
+    this._userDocUnsub = null;
+    this._currentUser = null;
+    await signOut(auth);
+  }
+
+  async clearSession() {
+    await this.signOutUser();
+  }
+
+  // Admin Only: fetch all registered members from shared Firestore DB
+  async listAllUsersForAdmin() {
+    if (!this._isVerifiedAdminAuthUser(auth.currentUser)) {
+      throw new Error('Bu işlem için yalnızca doğrulanmış yönetici hesabı yetkilidir.');
+    }
+    const q = query(collection(db, 'users'), orderBy('createdAt', 'desc'));
+    let snap;
+    try {
+      snap = await getDocs(q);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.LIST, 'users');
+    }
+    return snap.docs.map((d) => formatUserDoc(d.data(), d.id, null));
+  }
+
+  // Admin Only: live subscription to all registered members across all devices
+  subscribeAllUsersForAdmin(onUsers, onError) {
+    if (!this._isVerifiedAdminAuthUser(auth.currentUser)) {
+      onError?.(new Error('Bu işlem için yalnızca doğrulanmış yönetici hesabı yetkilidir.'));
+      return () => {};
+    }
+    const q = query(collection(db, 'users'), orderBy('createdAt', 'desc'));
+    return onSnapshot(
+      q,
+      (snap) => {
+        const list = snap.docs.map((d) => formatUserDoc(d.data(), d.id, null));
+        onUsers?.(list);
+      },
+      (err) => {
+        try {
+          handleFirestoreError(err, OperationType.LIST, 'users');
+        } catch (formatted) {
+          onError?.(formatted);
+        }
+      }
+    );
+  }
+
+  // Admin Only: grant or revoke AI access for a member document by UID
+  async setUserAiAccess(targetUid, enabled) {
+    if (!this._isVerifiedAdminAuthUser(auth.currentUser)) {
+      throw new Error('Bu işlem için yalnızca doğrulanmış yönetici hesabı yetkilidir.');
+    }
+    const uid = String(targetUid || '').trim();
+    if (!uid) {
+      throw new Error('Üye kimliği (UID) bulunamadı.');
+    }
+    const userPath = `users/${uid}`;
+    try {
+      await updateDoc(doc(db, 'users', uid), {
+        aiAccess: Boolean(enabled),
+        updatedAt: serverTimestamp(),
+      });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, userPath);
+    }
+    return { uid, aiAccess: Boolean(enabled) };
   }
 }
 

@@ -1963,12 +1963,43 @@ body, html {
   }
 }
 
+/* Google Sign-In Button */
+.btn-google-signin {
+  width: 100%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 13px 18px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  background: #ffffff;
+  color: #1f2937;
+  font-family: inherit;
+  font-size: 0.98rem;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.28);
+  transition: transform 0.14s ease, box-shadow 0.14s ease, background 0.14s ease;
+}
+
+.btn-google-signin:hover:not(:disabled) {
+  background: #f8fafc;
+  transform: translateY(-1px);
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.35);
+}
+
+.btn-google-signin:disabled {
+  opacity: 0.65;
+  cursor: wait;
+}
+
 /* Admin AI Permission Panel */
 .admin-ai-panel {
   margin-top: 10px;
   padding: 12px;
-  background: rgba(15, 23, 42, 0.85);
-  border: 1.5px solid rgba(212, 175, 55, 0.45);
+  background: rgba(15, 23, 42, 0.88);
+  border: 1.5px solid rgba(212, 175, 55, 0.5);
   border-radius: 14px;
   text-align: left;
 }
@@ -1977,59 +2008,124 @@ body, html {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
   font-size: 0.82rem;
   font-weight: 700;
   color: var(--accent-gold);
+  margin-bottom: 8px;
+}
+
+.admin-ai-title {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.admin-live-dot {
+  font-size: 0.68rem;
+  font-weight: 700;
+  color: #34d399;
+  background: rgba(16, 185, 129, 0.16);
+  border: 1px solid rgba(16, 185, 129, 0.45);
+  padding: 1px 6px;
+  border-radius: 999px;
+}
+
+.admin-users-stats {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: #cbd5e1;
+  background: rgba(30, 41, 59, 0.7);
+  border: 1px solid rgba(148, 163, 184, 0.18);
+  border-radius: 8px;
+  padding: 6px 10px;
+  margin-bottom: 8px;
+}
+
+.admin-search-input {
+  width: 100%;
+  box-sizing: border-box;
   margin-bottom: 10px;
+  padding: 8px 11px;
+  font-size: 0.84rem;
 }
 
 .admin-users-list {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  max-height: 200px;
+  max-height: min(46dvh, 360px);
   overflow-y: auto;
+  padding-right: 2px;
 }
 
 .admin-user-row {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  gap: 8px;
-  padding: 8px 10px;
-  background: rgba(30, 41, 59, 0.78);
-  border: 1px solid rgba(148, 163, 184, 0.2);
+  flex-wrap: wrap;
+  gap: 8px 10px;
+  padding: 9px 11px;
+  background: rgba(30, 41, 59, 0.82);
+  border: 1px solid rgba(148, 163, 184, 0.24);
   border-radius: 10px;
 }
 
 .admin-user-meta {
   display: flex;
   flex-direction: column;
-  min-width: 0;
-  flex: 1;
+  gap: 2px;
+  min-width: 170px;
+  flex: 1 1 200px;
+}
+
+.admin-user-name-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
 }
 
 .admin-user-name {
-  font-size: 0.86rem;
+  font-size: 0.88rem;
   font-weight: 700;
   color: #f8fafc;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  word-break: break-word;
 }
 
 .admin-user-email {
-  font-size: 0.74rem;
-  color: #94a3b8;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  font-size: 0.78rem;
+  color: #cbd5e1;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.admin-status-pill {
+  font-size: 0.67rem;
+  font-weight: 700;
+  padding: 1px 7px;
+  border-radius: 999px;
+  line-height: 1.4;
+}
+
+.admin-status-pill.granted {
+  background: rgba(16, 185, 129, 0.2);
+  color: #34d399;
+  border: 1px solid rgba(16, 185, 129, 0.45);
+}
+
+.admin-status-pill.standard {
+  background: rgba(100, 116, 139, 0.25);
+  color: #cbd5e1;
+  border: 1px solid rgba(148, 163, 184, 0.35);
 }
 
 .admin-toggle-btn {
   flex-shrink: 0;
-  padding: 6px 10px;
+  padding: 7px 11px;
   border-radius: 8px;
   border: 1px solid #475569;
   background: #1e293b;
@@ -2038,6 +2134,11 @@ body, html {
   font-weight: 700;
   cursor: pointer;
   transition: all 0.15s ease;
+}
+
+.admin-toggle-btn:hover:not(:disabled) {
+  border-color: #94a3b8;
+  background: #334155;
 }
 
 .admin-toggle-btn.active {

@@ -11,7 +11,7 @@ import { aiAdvisor } from './engine/aiAdvisor.js';
 import { networkManager } from './engine/network.js';
 import { AVAILABLE_AVATARS } from './vr/avatars.js';
 import { spatialVoice } from './engine/voiceChat.js';
-import { userDb, ADMIN_EMAIL } from './engine/db/userDatabase.js';
+import { userDb, ADMIN_EMAIL, getStandaloneAuthUrl } from './engine/db/userDatabase.js';
 import {
   arrangeHandTilesOnIstaka,
   assignRawIstakaSlots,
@@ -247,24 +247,21 @@ class AppManager {
       authAiGrantedBadge: document.getElementById('auth-ai-granted-badge'),
       authRegularBadge: document.getElementById('auth-regular-badge'),
       adminAiPanel: document.getElementById('admin-ai-panel'),
+      adminUsersStats: document.getElementById('admin-users-stats'),
+      inputAdminUserSearch: document.getElementById('input-admin-user-search'),
       adminUsersList: document.getElementById('admin-users-list'),
       btnRefreshAdminUsers: document.getElementById('btn-refresh-admin-users'),
       btnAuthLogout: document.getElementById('btn-auth-logout'),
-      tabAuthLogin: document.getElementById('tab-auth-login'),
-      tabAuthRegister: document.getElementById('tab-auth-register'),
-      viewAuthLogin: document.getElementById('view-auth-login'),
-      viewAuthRegister: document.getElementById('view-auth-register'),
-      inputLoginEmail: document.getElementById('input-login-email'),
-      inputLoginPassword: document.getElementById('input-login-password'),
-      btnLoginSubmit: document.getElementById('btn-login-submit'),
-      inputRegName: document.getElementById('input-reg-name'),
-      inputRegEmail: document.getElementById('input-reg-email'),
-      inputRegPassword: document.getElementById('input-reg-password'),
-      btnRegSubmit: document.getElementById('btn-reg-submit'),
+      btnGoogleSignin: document.getElementById('btn-google-signin'),
+      authOpenBrowserWrap: document.getElementById('auth-open-browser-wrap'),
+      authOpenBrowserLink: document.getElementById('auth-open-browser-link'),
       authMsg: document.getElementById('auth-msg'),
     };
 
-    this.currentUser = userDb.getActiveSession();
+    this.currentUser = null;
+    this._cachedAdminUsers = [];
+    this._adminUsersUnsub = null;
+    this._adminUsersLoading = false;
     this.aiEnabled = this.hasAIAccess();
     this.autoSortOkeyOnDraw = true;
     this.okeySortMode = 'RUNS';
@@ -948,20 +945,40 @@ class AppManager {
     this.syncAudioUI();
 
     // Auto-connect WebSocket in background if server is running
-    networkManager.connect().then(() => {
-      if (this.currentUser?.token) networkManager.identifyUser(this.currentUser?.token);
-    }).catch(() => {});
+    networkManager.connect().catch(() => {});
 
-    // Validate active session & sync admin-granted AI access from server
-    userDb.refreshSession().then((refreshed) => {
-      this.currentUser = refreshed;
+    // Real-time Firebase Auth & Firestore member profile sync (updates AI access instantly)
+    userDb.subscribeAuth((user, err) => {
+      const prevUid = this.currentUser?.uid || null;
+      const prevAi = Boolean(this.currentUser?.aiAccess);
+      const isSameUser = Boolean(user && prevUid && user.uid === prevUid);
+
+      this.currentUser = user;
+      if (!user) {
+        this.stopAdminUsersListener();
+        this._cachedAdminUsers = [];
+      }
       this.aiEnabled = this.hasAIAccess();
       this.updateVIPState();
       this.refreshCurrentGameViews();
-      if (refreshed?.token && networkManager.serverConnected) {
-        networkManager.identifyUser(refreshed.token);
+      this.updateAIAdvisor();
+
+      if (isSameUser && !this.isAdminUser() && prevAi !== Boolean(user.aiAccess)) {
+        this.appendLog(
+          this.hasAIAccess()
+            ? '🤖 Yönetici tarafından hesabınıza Yapay Zeka desteği yetkisi tanımlandı!'
+            : '🔒 Hesabınızdaki Yapay Zeka desteği yetkisi yönetici tarafından kaldırıldı.'
+        );
       }
-    }).catch(() => {});
+
+      if (this.dom.authModal && !this.dom.authModal.classList.contains('hidden')) {
+        if (err) {
+          this.openAuthModal(err.message || 'Hesap doğrulaması başarısız oldu.', 'error');
+        } else {
+          this.openAuthModal();
+        }
+      }
+    });
 
     this.showWelcomeScreen(true);
     const onViewportChange = () => {
@@ -1152,106 +1169,58 @@ class AppManager {
     });
     this.dom.btnCloseAuthModal?.addEventListener('click', () => {
       soundFx.playButtonClick();
-      this.dom.authModal.classList.add('hidden');
+      this.stopAdminUsersListener();
+      this.dom.authModal?.classList.add('hidden');
     });
 
-    this.dom.tabAuthLogin?.addEventListener('click', () => {
+    this.dom.btnGoogleSignin?.addEventListener('click', async () => {
       soundFx.playButtonClick();
-      this.dom.tabAuthLogin.classList.add('active');
-      this.dom.tabAuthRegister.classList.remove('active');
-      this.dom.viewAuthLogin.classList.remove('hidden');
-      this.dom.viewAuthRegister.classList.add('hidden');
-      if (this.dom.authMsg) this.dom.authMsg.style.display = 'none';
-    });
-
-    this.dom.tabAuthRegister?.addEventListener('click', () => {
-      soundFx.playButtonClick();
-      this.dom.tabAuthRegister.classList.add('active');
-      this.dom.tabAuthLogin.classList.remove('active');
-      this.dom.viewAuthRegister.classList.remove('hidden');
-      this.dom.viewAuthLogin.classList.add('hidden');
-      if (this.dom.authMsg) this.dom.authMsg.style.display = 'none';
-    });
-
-    this.dom.btnLoginSubmit?.addEventListener('click', async () => {
-      soundFx.playButtonClick();
-      const email = (this.dom.inputLoginEmail.value || '').trim();
-      const pass = (this.dom.inputLoginPassword.value || '').trim();
-      if (!email || !email.includes('@')) {
-        this.showAuthMsg('Lütfen geçerli bir e-posta adresi girin.', 'error');
-        return;
-      }
+      const btn = this.dom.btnGoogleSignin;
+      const origHtml = btn.innerHTML;
       try {
-        this.dom.btnLoginSubmit.textContent = 'Doğrulanıyor...';
-        const user = await userDb.loginUser(email, pass);
+        btn.disabled = true;
+        btn.textContent = 'Google ile doğrulanıyor...';
+        if (this.dom.authMsg) this.dom.authMsg.style.display = 'none';
+        const user = await userDb.signInWithGoogle(this.selectedCreateAvatar || 'dayi');
+        if (!user) return; // e.g., redirected from 127.0.0.1 to localhost
         this.currentUser = user;
         this.aiEnabled = this.hasAIAccess();
-        if (user?.token && networkManager.serverConnected) {
-          networkManager.identifyUser(user.token);
-        }
         this.updateVIPState();
         this.refreshCurrentGameViews();
+        this.updateAIAdvisor();
         const notice = this.isAdminUser()
-          ? '👑 Yönetici Mücahit Korkmaz girişi başarılı! Tüm oyunlarda AI Asistan ve yetki yönetimi aktif.'
+          ? '👑 Yönetici girişi başarılı! Tüm kayıtlı üyeler ve AI yetki yönetimi aşağıda canlı olarak listeleniyor.'
           : this.hasAIAccess()
             ? '🤖 Yapay Zeka destekli üye girişi başarılı!'
             : `Hoş geldiniz ${user.name}! Giriş başarılı.`;
-        this.showAuthMsg(notice, 'success');
-        setTimeout(() => {
-          if (this.isAdminUser()) {
-            this.renderAdminUsersList();
-          } else {
-            this.dom.authModal.classList.add('hidden');
-          }
-          this.updateAIAdvisor();
-        }, 700);
-      } catch (err) {
-        this.showAuthMsg(err.message || 'Giriş başarısız oldu.', 'error');
-      } finally {
-        this.dom.btnLoginSubmit.textContent = '🔐 Giriş Yap';
-      }
-    });
-
-    this.dom.btnRegSubmit?.addEventListener('click', async () => {
-      soundFx.playButtonClick();
-      const name = (this.dom.inputRegName.value || '').trim();
-      const email = (this.dom.inputRegEmail.value || '').trim();
-      const pass = (this.dom.inputRegPassword.value || '').trim();
-      if (!name) return this.showAuthMsg('Lütfen adınızı ve soyadınızı girin.', 'error');
-      if (!email || !email.includes('@')) return this.showAuthMsg('Geçerli e-posta girin.', 'error');
-      if (pass.length < 3) return this.showAuthMsg('Şifre en az 3 karakter olmalıdır.', 'error');
-      try {
-        this.dom.btnRegSubmit.textContent = 'Kaydediliyor...';
-        const user = await userDb.registerUser(name, email, pass, 'dayi');
-        this.currentUser = user;
-        this.aiEnabled = this.hasAIAccess();
-        if (user?.token && networkManager.serverConnected) {
-          networkManager.identifyUser(user.token);
+        if (this.isAdminUser()) {
+          this.openAuthModal(notice, 'success');
+        } else {
+          this.showAuthMsg(notice, 'success');
+          setTimeout(() => {
+            this.dom.authModal?.classList.add('hidden');
+          }, 700);
         }
-        this.updateVIPState();
-        this.refreshCurrentGameViews();
-        const regNotice = this.isAdminUser()
-          ? '👑 Yönetici üyeliği oluşturuldu! Tüm oyunlarda Yapay Zeka desteği açık.'
-          : `✨ Hoş geldiniz ${name}! Üyeliğiniz oluşturuldu (otomatik dizme açık).`;
-        this.showAuthMsg(regNotice, 'success');
-        setTimeout(() => {
-          if (this.isAdminUser()) {
-            this.renderAdminUsersList();
-          } else {
-            this.dom.authModal.classList.add('hidden');
-          }
-          this.updateAIAdvisor();
-        }, 700);
       } catch (err) {
-        this.showAuthMsg(err.message || 'Kayıt başarısız oldu.', 'error');
+        this.showAuthMsg(err?.message || 'Google ile giriş başarısız oldu.', 'error');
+        if (err?.showOpenInBrowser || window.self !== window.top) {
+          this.showOpenInBrowserFallback();
+        }
       } finally {
-        this.dom.btnRegSubmit.textContent = '✨ Üyeliği Oluştur ve Başla';
+        btn.disabled = false;
+        btn.innerHTML = origHtml;
       }
     });
 
-    this.dom.btnAuthLogout?.addEventListener('click', () => {
+    this.dom.btnAuthLogout?.addEventListener('click', async () => {
       soundFx.playButtonClick();
-      userDb.clearSession();
+      this.stopAdminUsersListener();
+      this._cachedAdminUsers = [];
+      try {
+        await userDb.signOutUser();
+      } catch (err) {
+        console.warn('Sign out error:', err);
+      }
       this.currentUser = null;
       this.aiEnabled = false;
       this.currentAdvice = null;
@@ -1262,7 +1231,11 @@ class AppManager {
 
     this.dom.btnRefreshAdminUsers?.addEventListener('click', () => {
       soundFx.playButtonClick();
-      this.renderAdminUsersList();
+      this.renderAdminUsersList(true);
+    });
+
+    this.dom.inputAdminUserSearch?.addEventListener('input', () => {
+      this.renderAdminUsersFromCache();
     });
 
     this.dom.btnToggleAI?.addEventListener('click', () => {
@@ -1902,22 +1875,6 @@ class AppManager {
     networkManager.onEvent((event, data) => {
       if (event === 'connection_status') {
         this.updateServerStatusBadge(data.error);
-        if (data.status === 'connected' && this.currentUser?.token) {
-          networkManager.identifyUser(this.currentUser?.token);
-        }
-      } else if (event === 'ai_access_updated') {
-        if (data.email && this.currentUser?.email?.toLowerCase() === data.email.toLowerCase()) {
-          this.currentUser.aiAccess = Boolean(data.aiAccess);
-          userDb.saveSession(this.currentUser);
-          this.aiEnabled = this.hasAIAccess();
-          this.updateVIPState();
-          this.refreshCurrentGameViews();
-          this.appendLog(
-            this.hasAIAccess()
-              ? '🤖 Yönetici tarafından hesabınıza Yapay Zeka desteği yetkisi tanımlandı!'
-              : '🔒 Hesabınızdaki Yapay Zeka desteği yetkisi yönetici tarafından kaldırıldı.'
-          );
-        }
       } else if (event === 'rooms_list') {
         this.renderPublicRoomsList();
       } else if (event === 'room_updated') {
@@ -5511,7 +5468,10 @@ class AppManager {
 
   // --- ADMIN & MEMBER FEATURE PERMISSIONS ---
   isAdminUser() {
-    return Boolean(this.currentUser?.email?.trim().toLowerCase() === ADMIN_EMAIL);
+    return Boolean(
+      this.currentUser?.email?.trim().toLowerCase() === ADMIN_EMAIL &&
+        this.currentUser?.emailVerified !== false
+    );
   }
 
   hasAIAccess() {
@@ -5629,19 +5589,42 @@ class AppManager {
     );
   }
 
-  openAuthModal(customNotice = null) {
-    this.dom.authModal.classList.remove('hidden');
+  stopAdminUsersListener() {
+    if (this._adminUsersUnsub) {
+      try {
+        this._adminUsersUnsub();
+      } catch {
+        // ignore unsubscribe error
+      }
+      this._adminUsersUnsub = null;
+    }
+  }
+
+  showOpenInBrowserFallback() {
+    if (!this.dom.authOpenBrowserWrap || !this.dom.authOpenBrowserLink) return;
+    const url = getStandaloneAuthUrl();
+    if (!url) return;
+    this.dom.authOpenBrowserLink.href = url;
+    this.dom.authOpenBrowserWrap.classList.remove('hidden');
+  }
+
+  openAuthModal(customNotice = null, noticeType = 'info') {
+    this.dom.authModal?.classList.remove('hidden');
     if (this.currentUser) {
-      this.dom.authLoggedInView.classList.remove('hidden');
-      this.dom.authFormsContainer.classList.add('hidden');
+      this.dom.authLoggedInView?.classList.remove('hidden');
+      this.dom.authFormsContainer?.classList.add('hidden');
+      this.dom.authOpenBrowserWrap?.classList.add('hidden');
       const isAdmin = this.isAdminUser();
       const hasAI = this.hasAIAccess();
       if (this.dom.authUserName) this.dom.authUserName.textContent = this.currentUser?.name || 'Oyuncu';
       if (this.dom.authUserEmailDisplay) this.dom.authUserEmailDisplay.textContent = this.currentUser?.email || '';
       if (this.dom.authAvatarIcon) {
+        const photoUrl = this.currentUser?.photoURL || '';
         const avObj = this.getAvatarObj(this.currentUser?.avatarId || this.selectedCreateAvatar);
-        if (avObj?.image) {
-          this.dom.authAvatarIcon.innerHTML = `<img src="${avObj.image}" class="auth-avatar-photo" alt="${escapeHtml(avObj.name)}" />`;
+        if (photoUrl) {
+          this.dom.authAvatarIcon.innerHTML = `<img src="${escapeHtml(photoUrl)}" class="auth-avatar-photo" referrerpolicy="no-referrer" alt="${escapeHtml(this.currentUser?.name || 'Oyuncu')}" />`;
+        } else if (avObj?.image) {
+          this.dom.authAvatarIcon.innerHTML = `<img src="${escapeHtml(avObj.image)}" class="auth-avatar-photo" alt="${escapeHtml(avObj.name)}" />`;
         } else {
           this.dom.authAvatarIcon.textContent = isAdmin ? '👑' : hasAI ? '🤖' : '👤';
         }
@@ -5652,66 +5635,145 @@ class AppManager {
       if (this.dom.adminAiPanel) {
         this.dom.adminAiPanel.classList.toggle('hidden', !isAdmin);
         if (isAdmin) {
-          this.renderAdminUsersList();
+          this.renderAdminUsersList(false);
+        } else {
+          this.stopAdminUsersListener();
         }
       }
+      if (customNotice) this.showAuthMsg(customNotice, noticeType);
+      else if (this.dom.authMsg) this.dom.authMsg.style.display = 'none';
     } else {
-      this.dom.authLoggedInView.classList.add('hidden');
-      this.dom.authFormsContainer.classList.remove('hidden');
+      this.stopAdminUsersListener();
+      this.dom.authLoggedInView?.classList.add('hidden');
+      this.dom.authFormsContainer?.classList.remove('hidden');
       this.dom.adminAiPanel?.classList.add('hidden');
-      this.dom.tabAuthLogin.classList.add('active');
-      this.dom.tabAuthRegister.classList.remove('active');
-      this.dom.viewAuthLogin.classList.remove('hidden');
-      this.dom.viewAuthRegister.classList.add('hidden');
-      if (customNotice) this.showAuthMsg(customNotice, 'info');
+      if (window.self !== window.top) {
+        this.showOpenInBrowserFallback();
+      } else {
+        this.dom.authOpenBrowserWrap?.classList.add('hidden');
+      }
+      if (customNotice) this.showAuthMsg(customNotice, noticeType);
       else if (this.dom.authMsg) this.dom.authMsg.style.display = 'none';
     }
   }
 
-  async renderAdminUsersList() {
+  async renderAdminUsersList(forceFetch = false) {
     if (!this.isAdminUser() || !this.dom.adminUsersList) return;
-    this.dom.adminUsersList.innerHTML = '<div style="color:#94a3b8; font-size:0.8rem;">Üyeler yükleniyor...</div>';
-    try {
-      const users = await userDb.listAllUsersForAdmin();
-      const members = (users || []).filter((u) => u.email?.toLowerCase() !== ADMIN_EMAIL);
-      if (members.length === 0) {
-        this.dom.adminUsersList.innerHTML =
-          '<div style="color:#94a3b8; font-size:0.8rem; padding:6px;">Henüz yönetici dışında kayıtlı üye yok.</div>';
-        return;
+
+    if (!this._adminUsersUnsub) {
+      this.dom.adminUsersList.innerHTML = '<div style="color:#94a3b8; font-size:0.82rem; padding:6px;">Üyeler canlı olarak yükleniyor...</div>';
+      if (this.dom.adminUsersStats) {
+        this.dom.adminUsersStats.textContent = '👥 Üyeler yükleniyor...';
       }
-
-      this.dom.adminUsersList.innerHTML = '';
-      members.forEach((u) => {
-        const row = document.createElement('div');
-        row.className = 'admin-user-row';
-
-        const meta = document.createElement('div');
-        meta.className = 'admin-user-meta';
-        meta.innerHTML = `<span class="admin-user-name">${u.name || 'Üye'}</span><span class="admin-user-email">${u.email}</span>`;
-
-        const btn = document.createElement('button');
-        const active = Boolean(u.aiAccess);
-        btn.className = `admin-toggle-btn ${active ? 'active' : ''}`;
-        btn.textContent = active ? '🔒 Yetkiyi Kaldır' : '🤖 AI Yetkisi Ver';
-        btn.onclick = async () => {
-          btn.disabled = true;
-          try {
-            await userDb.setUserAiAccess(u.email, !active);
-            soundFx.playButtonClick();
-            this.renderAdminUsersList();
-          } catch (err) {
-            this.showAuthMsg(err.message || 'Yetki güncellenemedi.', 'error');
-            btn.disabled = false;
+      this._adminUsersUnsub = userDb.subscribeAllUsersForAdmin(
+        (users) => {
+          this._cachedAdminUsers = Array.isArray(users) ? users : [];
+          this.renderAdminUsersFromCache();
+        },
+        (err) => {
+          if (this.dom.adminUsersStats) {
+            this.dom.adminUsersStats.textContent = '⚠️ Liste alınamadı';
           }
-        };
-
-        row.appendChild(meta);
-        row.appendChild(btn);
-        this.dom.adminUsersList.appendChild(row);
-      });
-    } catch (err) {
-      this.dom.adminUsersList.innerHTML = `<div style="color:#f87171; font-size:0.8rem;">${err.message || 'Liste alınamadı.'}</div>`;
+          if (this.dom.adminUsersList) {
+            this.dom.adminUsersList.innerHTML = `<div style="color:#f87171; font-size:0.8rem; padding:6px;">${escapeHtml(err?.message || 'Üye listesi alınamadı.')}</div>`;
+          }
+        }
+      );
+      if (!forceFetch) return;
     }
+
+    if (forceFetch) {
+      if (this._adminUsersLoading) return;
+      this._adminUsersLoading = true;
+      try {
+        const users = await userDb.listAllUsersForAdmin();
+        this._cachedAdminUsers = Array.isArray(users) ? users : [];
+        this.renderAdminUsersFromCache();
+      } catch (err) {
+        this.showAuthMsg(err?.message || 'Üye listesi yenilenemedi.', 'error');
+      } finally {
+        this._adminUsersLoading = false;
+      }
+    } else {
+      this.renderAdminUsersFromCache();
+    }
+  }
+
+  renderAdminUsersFromCache() {
+    if (!this.dom.adminUsersList) return;
+    const allMembers = (this._cachedAdminUsers || []).filter(
+      (u) => u?.email?.toLowerCase() !== ADMIN_EMAIL
+    );
+    const aiActiveCount = allMembers.filter((u) => Boolean(u.aiAccess)).length;
+
+    if (this.dom.adminUsersStats) {
+      this.dom.adminUsersStats.textContent = `👥 Toplam Üye: ${allMembers.length}  •  🤖 AI Yetkili: ${aiActiveCount}`;
+    }
+
+    const term = (this.dom.inputAdminUserSearch?.value || '').trim().toLowerCase();
+    const filtered = term
+      ? allMembers.filter((u) => {
+          const n = String(u.name || '').toLowerCase();
+          const e = String(u.email || '').toLowerCase();
+          return n.includes(term) || e.includes(term);
+        })
+      : allMembers;
+
+    if (allMembers.length === 0) {
+      this.dom.adminUsersList.innerHTML =
+        '<div style="color:#94a3b8; font-size:0.82rem; padding:8px;">Henüz yönetici dışında Google ile giriş yapmış üye yok. Diğer kullanıcılar giriş yaptığında burada anında görünecektir.</div>';
+      return;
+    }
+
+    if (filtered.length === 0) {
+      this.dom.adminUsersList.innerHTML =
+        '<div style="color:#94a3b8; font-size:0.82rem; padding:8px;">Arama kriterine uyan üye bulunamadı.</div>';
+      return;
+    }
+
+    this.dom.adminUsersList.innerHTML = '';
+    filtered.forEach((u) => {
+      const row = document.createElement('div');
+      row.className = 'admin-user-row';
+
+      const active = Boolean(u.aiAccess);
+      const meta = document.createElement('div');
+      meta.className = 'admin-user-meta';
+      meta.innerHTML =
+        `<div class="admin-user-name-row">` +
+        `<span class="admin-user-name">${escapeHtml(u.name || 'Üye')}</span>` +
+        `<span class="admin-status-pill ${active ? 'granted' : 'standard'}">${active ? '🤖 AI Açık' : 'Standart'}</span>` +
+        `</div>` +
+        `<span class="admin-user-email">${escapeHtml(u.email || '-')}</span>`;
+
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `admin-toggle-btn ${active ? 'active' : ''}`;
+      btn.textContent = active ? '🔒 Yetkiyi Kaldır' : '🤖 AI Yetkisi Ver';
+      btn.onclick = async () => {
+        btn.disabled = true;
+        const prevText = btn.textContent;
+        btn.textContent = 'Kaydediliyor...';
+        try {
+          await userDb.setUserAiAccess(u.uid, !active);
+          soundFx.playButtonClick();
+          this.showAuthMsg(
+            !active
+              ? `✅ ${u.email} için Yapay Zeka yetkisi açıldı.`
+              : `🔒 ${u.email} için Yapay Zeka yetkisi kaldırıldı.`,
+            'success'
+          );
+        } catch (err) {
+          this.showAuthMsg(err?.message || 'Yetki güncellenemedi.', 'error');
+          btn.disabled = false;
+          btn.textContent = prevText;
+        }
+      };
+
+      row.appendChild(meta);
+      row.appendChild(btn);
+      this.dom.adminUsersList.appendChild(row);
+    });
   }
 
   showAuthMsg(msg, type = 'info') {

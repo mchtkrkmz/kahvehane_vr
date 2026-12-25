@@ -1,0 +1,141 @@
+rules_version = '2';
+
+// Assumed Data Model:
+// Collection /users/{userId} (ID: Firebase Auth UID) -> fields:
+//   uid: string (required, immutable, 1..128, equals document ID and request.auth.uid on create)
+//   name: string (required, 1..100)
+//   email: string (required, immutable, lowercase valid email, 3..320, equals request.auth.token.email.lower() on create)
+//   avatarId: string (required, 1..40, ^[a-z0-9_-]+$)
+//   photoURL: string (required, empty or http(s) URL <= 2048)
+//   role: string (required, immutable, enum ['ADMIN', 'PLAYER']; 'ADMIN' only for bootstrapped admin email on create)
+//   aiAccess: bool (required, true for admin on create, false for regular players on create)
+//   createdAt: timestamp (required, immutable, equals request.time on create)
+//   lastSeenAt: timestamp (required, equals request.time on create or when updated)
+//   updatedAt: timestamp (required, equals request.time on create and update)
+//
+// Access Matrix:
+// Collection /users/{userId}:
+//   get: owner (request.auth.uid == userId) OR bootstrapped verified admin (mchtkrkmz@gmail.com)
+//   list: bootstrapped verified admin ONLY (prevents non-admin PII enumeration)
+//   create: owner with verified email creating own doc; regular users locked to role='PLAYER' and aiAccess=false
+//   update (owner): mutable fields ['name', 'avatarId', 'photoURL', 'lastSeenAt', 'updatedAt']; role/aiAccess/uid/email/createdAt immutable
+//   update (admin): mutable fields ['aiAccess', 'updatedAt']; uid/email/role/createdAt immutable
+//   delete: denied
+// All other paths: denied
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function hasVerifiedEmail() {
+      return isAuthenticated()
+        && request.auth.token.email is string
+        && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return hasVerifiedEmail()
+        && request.auth.token.email.lower() == 'mchtkrkmz@gmail.com';
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isValidEmail(email) {
+      return email is string
+        && email.size() >= 3
+        && email.size() <= 320
+        && email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+[.][a-zA-Z]{2,}$");
+    }
+
+    function isValidUrl(url) {
+      return url is string
+        && url.size() <= 2048
+        && (url.matches("^https://.*") || url.matches("^http://.*"));
+    }
+
+    function isValidUser(data) {
+      return data.keys().hasAll([
+          'uid', 'name', 'email', 'avatarId', 'photoURL',
+          'role', 'aiAccess', 'createdAt', 'lastSeenAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'name', 'email', 'avatarId', 'photoURL',
+          'role', 'aiAccess', 'createdAt', 'lastSeenAt', 'updatedAt'
+        ])
+        && data.uid is string
+        && data.uid.size() >= 1
+        && data.uid.size() <= 128
+        && data.name is string
+        && data.name.size() >= 1
+        && data.name.size() <= 100
+        && isValidEmail(data.email)
+        && data.avatarId is string
+        && data.avatarId.size() >= 1
+        && data.avatarId.size() <= 40
+        && data.avatarId.matches("^[a-z0-9_-]+$")
+        && data.photoURL is string
+        && data.photoURL.size() <= 2048
+        && (data.photoURL == '' || isValidUrl(data.photoURL))
+        && (data.role == 'ADMIN' || data.role == 'PLAYER')
+        && data.aiAccess is bool
+        && data.createdAt is timestamp
+        && data.lastSeenAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /users/{userId} {
+      allow get: if isOwner(userId) || isAdmin();
+      allow list: if isAdmin();
+
+      allow create: if isOwner(userId)
+        && hasVerifiedEmail()
+        && isValidUser(request.resource.data)
+        && request.resource.data.uid == userId
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.email == request.auth.token.email.lower()
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.lastSeenAt == request.time
+        && request.resource.data.updatedAt == request.time
+        && (
+          (isAdmin() && request.resource.data.role == 'ADMIN' && request.resource.data.aiAccess == true)
+          || (!isAdmin() && request.resource.data.role == 'PLAYER' && request.resource.data.aiAccess == false)
+        );
+
+      allow update: if (
+          isOwner(userId)
+          && hasVerifiedEmail()
+          && isValidUser(request.resource.data)
+          && areImmutableFieldsUnchanged(['uid', 'email', 'role', 'aiAccess', 'createdAt'])
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'name', 'avatarId', 'photoURL', 'lastSeenAt', 'updatedAt'
+          ])
+          && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['lastSeenAt'])
+            || request.resource.data.lastSeenAt == request.time)
+          && request.resource.data.updatedAt == request.time
+        )
+        || (
+          isAdmin()
+          && isValidUser(request.resource.data)
+          && areImmutableFieldsUnchanged(['uid', 'email', 'role', 'createdAt'])
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'aiAccess', 'updatedAt'
+          ])
+          && request.resource.data.updatedAt == request.time
+        );
+
+      allow delete: if false;
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
