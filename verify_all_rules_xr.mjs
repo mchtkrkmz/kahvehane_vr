@@ -245,7 +245,7 @@ assert(sceneJs.includes("const isTrick = this.activeGameType === 'BATAK';"), 'sc
 assert(css.includes('.mobile-played-stage'), '.mobile-played-stage styles missing in style.css');
 assert(css.includes('pointer-events: auto;') && css.includes('-webkit-overflow-scrolling: touch;'), 'mobile .played-cards-feed scrollability missing in style.css');
 assert(serverJs.includes("case 'KICK_PLAYER'") && serverJs.includes('KICKED_FROM_ROOM'), 'Server KICK_PLAYER protocol missing in server.js');
-assert(sw.includes('vr-kiraathane-v25'), 'Service worker cache must be bumped to v25');
+assert(sw.includes('vr-kiraathane-v26'), 'Service worker cache must be bumped to v26');
 assert(sw.includes('reqUrl.origin !== self.location.origin'), 'Service worker must bypass cross-origin Firebase requests');
 assert(!audioJs.includes('cayci_caylar.m4a'), 'audio.js must not reference cayci_caylar.m4a');
 assert(!audioJs.includes('speechSynthesis'), 'audio.js must not use speechSynthesis for çaylar callout');
@@ -721,5 +721,177 @@ for (const n of [4, 13]) {
 
 assert(sceneJs.includes('_getOrCreateLeftHandGrip') && sceneJs.includes('computeLeftHandFanCardTransform'), 'scene.js missing left-hand grip/fan helpers');
 assert(css.includes('.m-hand-fan-stage') && css.includes('.m-left-hand-cue'), 'style.css missing mobile left-hand fan classes');
+
+console.log('9. Verifying Eşli Batak rules, partner control, no-forced-under-trump, team scoring, overtime & UI/VR wiring...');
+const esli = new BatakGameEngine('ESLI', 10);
+esli.initPlayers([
+  { name: 'Oyuncu', isBot: false },
+  { name: 'Rakip1', isBot: true },
+  { name: 'EsBot', isBot: true },
+  { name: 'Rakip2', isBot: true },
+]);
+assert.equal(esli.isPairedMode(), true, 'ESLI mode must report isPairedMode() === true');
+assert.equal(esli.getPartnerIndex(0), 2, 'Partner of seat 0 must be seat 2');
+assert.equal(esli.getPartnerIndex(1), 3, 'Partner of seat 1 must be seat 3');
+assert.equal(esli.getTeamIndex(0), 0);
+assert.equal(esli.getTeamIndex(2), 0);
+assert.equal(esli.getTeamIndex(1), 1);
+assert.equal(esli.getTeamIndex(3), 1);
+assert.equal(esli.arePartners(0, 2), true);
+assert.equal(esli.arePartners(0, 1), false);
+
+// 9a. All-pass forced bid in Eşli mode = 5 (vs 4 in Tekli mode)
+esli.startNewMatch();
+esli.clearTimers();
+const startBidder = esli.bidTurn;
+for (let i = 0; i < 4; i++) {
+  assert.equal(esli.submitBid((startBidder + i) % 4, 0), true);
+  esli.clearTimers();
+}
+assert.equal(esli.highestBid, 5, 'All-pass forced bid in Eşli Batak must be 5');
+assert.equal(esli.gameState, 'CHOOSE_TRUMP');
+assert.equal(esli.setTrump(esli.highestBidderIndex, 'S'), true);
+esli.clearTimers();
+assert.equal(esli.gameState, 'PLAYING');
+assert.equal(esli.exposedPartnerSeat, (esli.highestBidderIndex + 2) % 4, 'exposedPartnerSeat must sit opposite highestBidderIndex');
+
+// 9b. Compare Tekli all-pass forced bid = 4
+const tekliPass = new BatakGameEngine('IHALELI', 10);
+tekliPass.initPlayers([
+  { name: 'A', isBot: false }, { name: 'B', isBot: true },
+  { name: 'C', isBot: true }, { name: 'D', isBot: true },
+]);
+tekliPass.startNewMatch();
+tekliPass.clearTimers();
+const tStart = tekliPass.bidTurn;
+for (let i = 0; i < 4; i++) {
+  assert.equal(tekliPass.submitBid((tStart + i) % 4, 0), true);
+  tekliPass.clearTimers();
+}
+assert.equal(tekliPass.highestBid, 4, 'All-pass forced bid in Tekli Batak must stay 4');
+tekliPass.clearTimers();
+
+// 9c. Partner control flag & toggle
+esli.highestBidderIndex = 0;
+esli.exposedPartnerSeat = 2;
+esli.gameState = 'PLAYING';
+esli.currentTurn = 2;
+esli.setDeclarerControlsPartner(true);
+assert.equal(esli.isPartnerControlledBySeat(0, 2), true, 'Human declarer (0) must control exposed bot partner (2)');
+assert.equal(esli.isPartnerControlledBySeat(1, 2), false, 'Other seats must NOT control exposed partner');
+let partnerCtrlEvent = null;
+esli.onEvent((ev, data) => { if (ev === 'partner_control_changed') partnerCtrlEvent = data; });
+esli.setDeclarerControlsPartner(false);
+esli.clearTimers();
+assert.equal(esli.isPartnerControlledBySeat(0, 2), false, 'Disabling declarerControlsPartner must release control');
+assert.equal(partnerCtrlEvent?.declarerControlsPartner, false, 'partner_control_changed event must fire');
+
+// 9d. Authentic no-forced-under-trump vs mandatory over-trump
+esli.trumpSuit = 'S';
+esli.trumpBroken = true;
+esli.currentTrick = [
+  { playerIndex: 0, card: mkCard('hK', 'H', 'K', 13) },
+  { playerIndex: 1, card: mkCard('s8', 'S', '8', 8) },
+];
+// Holding only a LOWER trump (s5) + off-suit (d2): may play either (no forced under-trump)
+esli.players[2].hand = [mkCard('s5', 'S', '5', 5), mkCard('d2', 'D', '2', 2)];
+const underLegal = esli.getLegalCards(2).map((c) => c.id);
+assert(underLegal.includes('s5') && underLegal.includes('d2'), 'No-forced-under-trump: may discard off-suit or under-trump when lacking higher trump');
+// Holding a HIGHER trump (sJ) + lower trump (s5) + off-suit (d2): MUST over-trump with sJ
+esli.players[2].hand = [mkCard('sJ', 'S', 'J', 11), mkCard('s5', 'S', '5', 5), mkCard('d2', 'D', '2', 2)];
+const overLegal = esli.getLegalCards(2).map((c) => c.id);
+assert.deepEqual(overLegal, ['sJ'], 'Mandatory over-trump: must play higher trump when able');
+
+// 9e. Partner-aware bot: ruffing lead + conserving high cards/trumps when partner is already winning
+esli.currentTrick = [];
+esli.players[0].hand = [mkCard('s4', 'S', '4', 4), mkCard('hK', 'H', 'K', 13)]; // Partner void in D, holds trump s4
+esli.players[2].hand = [mkCard('cA', 'C', 'A', 14), mkCard('d2', 'D', '2', 2)];
+const ruffLead = esli.chooseBotPlayCard(esli.players[2]);
+assert.equal(ruffLead?.id, 'd2', 'Partner-aware bot should lead partner void suit (d2) for a ruff instead of cA');
+
+esli.currentTrick = [
+  { playerIndex: 1, card: mkCard('h9', 'H', '9', 9) },
+  { playerIndex: 0, card: mkCard('s8', 'S', '8', 8) }, // Partner (0) already winning with trump s8
+  { playerIndex: 3, card: mkCard('h4', 'H', '4', 4) },
+];
+esli.players[2].hand = [mkCard('sA', 'S', 'A', 14), mkCard('s9', 'S', '9', 9), mkCard('d2', 'D', '2', 2)];
+const botChoiceOver = esli.chooseBotPlayCard(esli.players[2]);
+assert.equal(botChoiceOver?.id, 's9', 'Partner-aware bot on 4th seat must conserve Ace of trumps (play s9) when partner wins');
+
+esli.players[2].hand = [mkCard('hA', 'H', 'A', 14), mkCard('h2', 'H', '2', 2)]; // Follow suit after partner ruffed
+const botChoiceFollow = esli.chooseBotPlayCard(esli.players[2]);
+assert.equal(botChoiceFollow?.id, 'h2', 'Partner-aware bot must conserve hA and play h2 when partner already ruffed the trick');
+
+// 9f. Team scoring: bid made, bid failed, defender 0-trick (-10 çıkmaz), and tie-break overtime
+const makeScoringTest = (bid, tricksArr, initScores = [0, 0], round = 1, total = 10) => {
+  const e = new BatakGameEngine('ESLI', total);
+  e.initPlayers([
+    { name: 'P0', isBot: false }, { name: 'P1', isBot: true },
+    { name: 'P2', isBot: true }, { name: 'P3', isBot: true },
+  ]);
+  e.currentRound = round;
+  e.teamScores = [...initScores];
+  e.highestBidderIndex = 0; // Team 0
+  e.highestBid = bid;
+  e.trumpSuit = 'S';
+  e.players.forEach((p, idx) => { p.tricksTaken = tricksArr[idx]; p.bid = idx === 0 ? bid : 0; });
+  e.endRound();
+  e.clearTimers();
+  return e;
+};
+// Made bid 7 with 4+4=8 tricks -> Team 0: +80, Team 1: 5 tricks -> +50
+const scMade = makeScoringTest(7, [4, 3, 4, 2]);
+assert.deepEqual(scMade.teamRoundScores, [80, 50]);
+assert.deepEqual(scMade.teamScores, [80, 50]);
+assert.equal(scMade.roundHistory[0].bidTeam, 0);
+// Failed bid 7 with 3+2=5 tricks -> Team 0: -70, Team 1: 8 tricks -> +80
+const scFail = makeScoringTest(7, [3, 4, 2, 4]);
+assert.deepEqual(scFail.teamRoundScores, [-70, 80]);
+assert.deepEqual(scFail.teamScores, [-70, 80]);
+// Defender 0-trick çıkmaz penalty: Team 0 bids 10 takes 13/0 -> +130, -10
+const scShutout = makeScoringTest(10, [7, 0, 6, 0]);
+assert.deepEqual(scShutout.teamRoundScores, [130, -10]);
+// Overtime tie-break on round 10/10 when team scores tie: [40, 70] + [80, 50] => [120, 120]
+let overtimeEmitted = false;
+const scTie = new BatakGameEngine('ESLI', 10);
+scTie.initPlayers([
+  { name: 'P0', isBot: false }, { name: 'P1', isBot: true },
+  { name: 'P2', isBot: true }, { name: 'P3', isBot: true },
+]);
+scTie.currentRound = 10;
+scTie.teamScores = [40, 70];
+scTie.highestBidderIndex = 0;
+scTie.highestBid = 7;
+scTie.players[0].tricksTaken = 4;
+scTie.players[2].tricksTaken = 4; // Team 0 = 8 -> +80 -> 120
+scTie.players[1].tricksTaken = 3;
+scTie.players[3].tricksTaken = 2; // Team 1 = 5 -> +50 -> 120
+scTie.onEvent((ev, data) => { if (ev === 'round_ended' && data.overtime) overtimeEmitted = true; });
+scTie.endRound();
+scTie.clearTimers();
+assert.deepEqual(scTie.teamScores, [120, 120]);
+assert.equal(scTie.gameState, 'ROUND_OVER', 'Tie at round 10/10 must stay in ROUND_OVER for overtime');
+assert.equal(overtimeEmitted, true, 'Tie at round 10/10 must emit round_ended with overtime: true');
+
+// 9g. Snapshot roundtrip for Eşli Batak
+const esliSnap = esli.getSnapshot();
+assert.equal(esliSnap.gameType, 'ESLI_BATAK');
+assert.equal(esliSnap.mode, 'ESLI');
+const esliGuest = new BatakGameEngine('ESLI', 10);
+esliGuest.applySnapshot(esliSnap);
+esliGuest.clearTimers();
+assert.equal(esliGuest.mode, 'ESLI');
+assert.equal(esliGuest.exposedPartnerSeat, esli.exposedPartnerSeat);
+assert.deepEqual(esliGuest.teamScores, esli.teamScores);
+esli.clearTimers();
+
+// 9h. UI / 3D / CSS wiring checks for Eşli Batak & realism upgrades
+for (const domId of ['wcard-esli-batak', 'opt-esli-batak', 'partner-hand-drawer', 'btn-toggle-partner-hand']) {
+  assert(html.includes(`id="${domId}"`), `${domId} missing in index.html`);
+}
+assert(sceneJs.includes('renderBatakTableMarkers'), 'scene.js missing renderBatakTableMarkers');
+assert(sceneJs.includes('isPairedBatak'), 'scene.js missing isPairedBatak flag');
+assert(css.includes('.card-felt-mode'), 'style.css missing .card-felt-mode styling');
+assert(mainJs.includes('startEsliBatakGame') && mainJs.includes('EŞLİ BATAK YAZBOZ'), 'main.js missing Eşli Batak startup/scoreboard');
 
 console.log('ALL GAME RULES, ACOUSTICS, HAND TRACKING & VR/MR/MOBILE CHECKS PASSED!');

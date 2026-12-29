@@ -331,6 +331,8 @@ export class VRCardScene {
 
     // State
     this.activeGameType = 'BATAK';
+    this.isPairedBatak = false;
+    this.batakMarkersGroup = null;
     this.selectedTileIndex = -1;
     this.tablePlayers = [];
     this.mobileHandDockActive = false;
@@ -344,6 +346,7 @@ export class VRCardScene {
     this.onDrawDiscardCallback = null;
     this.onAiAdviceClickCallback = null;
     this.onCardSelectedCallback = null;
+    this.onPartnerCardSelectedCallback = null;
     this.onCardReorderCallback = null;
     this.onTileSelectedCallback = null;
     this.onTileDropToSlotCallback = null;
@@ -2399,7 +2402,8 @@ export class VRCardScene {
   }
 
   setGameModeView(gameType) {
-    this.activeGameType = gameType;
+    this.isPairedBatak = gameType === 'ESLI_BATAK';
+    this.activeGameType = gameType === 'ESLI_BATAK' ? 'BATAK' : gameType;
     const isOkeyType = gameType === 'OKEY' || gameType === 'OKEY101';
 
     this.playerHandGroup.visible = !isOkeyType && !this.mobileHandDockActive;
@@ -2437,9 +2441,14 @@ export class VRCardScene {
       while (ig.children.length > 1) ig.remove(ig.children[1]);
     });
 
-    // Clear center items & 101 pers
+    // Clear center items & 101 pers & Batak markers
     while (this.tableCenterGroup.children.length > 0) {
       this.tableCenterGroup.remove(this.tableCenterGroup.children.pop());
+    }
+    if (this.batakMarkersGroup) {
+      while (this.batakMarkersGroup.children.length > 0) {
+        this.batakMarkersGroup.remove(this.batakMarkersGroup.children.pop());
+      }
     }
     if (this.openedPersGroup) {
       while (this.openedPersGroup.children.length > 0) {
@@ -3369,6 +3378,21 @@ export class VRCardScene {
           return true;
         }
       }
+      // Controllable open partner hand (Eşli Batak — seat 2 across table)
+      if (this.isPairedBatak && this.onPartnerCardSelectedCallback) {
+        const partnerGroup = this.opponentHandGroups[1];
+        const partnerMeshes = partnerGroup
+          ? partnerGroup.children.filter(c => c.userData && c.userData.isPartnerCard)
+          : [];
+        if (partnerMeshes.length > 0) {
+          const pHits = raycaster.intersectObjects(partnerMeshes, false);
+          if (pHits.length > 0 && pHits[0].object.userData?.card) {
+            if (controller) this.triggerHaptic(controller, 0.65, 40);
+            this.onPartnerCardSelectedCallback(pHits[0].object.userData.card);
+            return true;
+          }
+        }
+      }
       if (this.cayciAvatar && !this.isMRActive) {
         const cayciHits = raycaster.intersectObject(this.cayciAvatar, true);
         if (cayciHits.length > 0) {
@@ -4074,13 +4098,69 @@ export class VRCardScene {
     }
   }
 
-  renderOpponentHands(players) {
+  renderOpponentHands(players, options = {}) {
+    const exposedSet = options?.exposedVisualSeats instanceof Set ? options.exposedVisualSeats : null;
+    const partnerVisualSeat = options?.partnerVisualSeat ?? -1;
+    const showPartnerFaceUp = Boolean(options?.showPartnerFaceUp);
+    const controllablePartnerSeat = options?.controllablePartnerSeat ?? -1;
+    const playablePartnerIds = options?.playablePartnerCardIds instanceof Set ? options.playablePartnerCardIds : null;
+
+    const suitOrder = { S: 0, H: 1, D: 2, C: 3 };
+
     for (let seat = 1; seat < 4; seat++) {
       const oppGroup = this.opponentHandGroups[seat - 1];
+      if (!oppGroup) continue;
       while (oppGroup.children.length > 0) oppGroup.remove(oppGroup.children.pop());
 
       const p = players[seat];
-      if (!p || !p.hand) continue;
+      if (!p || !p.hand || p.hand.length === 0) continue;
+
+      const isExposed = Boolean(
+        exposedSet?.has(seat) || (seat === partnerVisualSeat && showPartnerFaceUp)
+      );
+
+      if (isExposed) {
+        const sorted = [...p.hand].sort((a, b) => {
+          const sDiff = (suitOrder[a.suit] ?? 0) - (suitOrder[b.suit] ?? 0);
+          if (sDiff !== 0) return sDiff;
+          return (b.value ?? 0) - (a.value ?? 0);
+        });
+        const count = sorted.length;
+        const isControllable = seat === controllablePartnerSeat;
+        const spread = count > 1 ? Math.min(0.044, 0.44 / (count - 1)) : 0;
+
+        for (let i = 0; i < count; i++) {
+          const card = sorted[i];
+          const isPlayable = !isControllable || !playablePartnerIds || playablePartnerIds.has(card.id);
+          const mesh = createCard3DMesh(card, false, isControllable && !isPlayable);
+
+          if (seat === 2) {
+            // Opp group at seat 2 is rotated Y = PI; Ry(PI) + Rx(PI/2 - 0.56) faces front UP and TOWARD viewer unmirrored
+            const lx = -((i - (count - 1) / 2) * spread);
+            const archY = -0.025 + Math.cos(((i - (count - 1) / 2) / Math.max(1, count)) * Math.PI * 0.6) * 0.02;
+            const lz = -0.18 + i * 0.0024;
+            mesh.position.set(lx, archY + (isControllable && isPlayable ? 0.012 : 0), lz);
+            mesh.rotation.set(Math.PI / 2 - 0.56, Math.PI, 0);
+            mesh.scale.set(1.06, 1.06, 1.06);
+          } else {
+            const lx = (i - (count - 1) / 2) * Math.min(0.036, 0.34 / Math.max(1, count - 1));
+            mesh.position.set(lx, -0.02 + i * 0.001, -0.12);
+            mesh.rotation.set(Math.PI / 2 - 0.18, Math.PI, 0);
+            mesh.scale.set(0.92, 0.92, 0.92);
+          }
+
+          mesh.userData = {
+            ...(mesh.userData || {}),
+            card,
+            isCard: true,
+            isPartnerCard: isControllable,
+            partnerVisualSeat: seat,
+            isPlayable,
+          };
+          oppGroup.add(mesh);
+        }
+        continue;
+      }
 
       const count = p.hand.length;
       const radius = 0.24;
@@ -4094,6 +4174,108 @@ export class VRCardScene {
         mesh.position.set(Math.sin(angle) * radius, (Math.cos(angle) - 1) * radius, i * 0.0020);
         mesh.rotation.set(0.18, 0, -angle);
         oppGroup.add(mesh);
+      }
+    }
+  }
+
+  renderBatakTableMarkers({ trumpSuit = 'S', highestBid = 0, isPaired = false, tricksByVisualSeat = [0, 0, 0, 0] } = {}) {
+    if (!this.batakMarkersGroup) {
+      this.batakMarkersGroup = new THREE.Group();
+      this.tableGroup.add(this.batakMarkersGroup);
+    }
+    while (this.batakMarkersGroup.children.length > 0) {
+      this.batakMarkersGroup.remove(this.batakMarkersGroup.children.pop());
+    }
+
+    const tableH = this.getTableSurfaceY();
+    const suitObj = SUITS[trumpSuit] || SUITS.S;
+
+    // 1. Inlaid brass & felt 3D Koz Coaster on left side of felt
+    const coasterKey = `KOZ_COASTER|${trumpSuit}|${highestBid}|${isPaired ? 'P' : 'S'}`;
+    let coasterMat = this.nameBadgeCache.get(coasterKey);
+    if (!coasterMat) {
+      const c = document.createElement('canvas');
+      c.width = 256;
+      c.height = 256;
+      const ctx = c.getContext('2d');
+      ctx.clearRect(0, 0, 256, 256);
+
+      ctx.fillStyle = '#0f2f24';
+      ctx.beginPath();
+      ctx.arc(128, 128, 118, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.lineWidth = 10;
+      ctx.strokeStyle = '#d4af37';
+      ctx.stroke();
+
+      ctx.lineWidth = 2.5;
+      ctx.strokeStyle = 'rgba(254, 240, 138, 0.55)';
+      ctx.beginPath();
+      ctx.arc(128, 128, 102, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#fde68a';
+      ctx.font = 'bold 26px "Segoe UI", Arial, sans-serif';
+      ctx.fillText(isPaired ? 'EŞLİ KOZ' : 'KOZ', 128, 60);
+
+      ctx.fillStyle = suitObj.isRed ? '#f87171' : '#e2e8f0';
+      ctx.font = '900 84px "Segoe UI", Arial, sans-serif';
+      ctx.fillText(suitObj.symbol, 128, 134);
+
+      ctx.fillStyle = '#cbd5e1';
+      ctx.font = 'bold 24px "Segoe UI", Arial, sans-serif';
+      ctx.fillText(highestBid > 0 ? `İHALE: ${highestBid}` : suitObj.name.toUpperCase(), 128, 200);
+
+      const tex = new THREE.CanvasTexture(c);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.anisotropy = 8;
+      coasterMat = new THREE.MeshBasicMaterial({ map: tex, transparent: true });
+      this.nameBadgeCache.set(coasterKey, coasterMat);
+    }
+
+    const coasterBase = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.088, 0.092, 0.008, 32),
+      new THREE.MeshStandardMaterial({ color: 0x9c7b2c, roughness: 0.35, metalness: 0.65 })
+    );
+    coasterBase.position.set(-0.37, tableH + 0.004, 0.08);
+    this.batakMarkersGroup.add(coasterBase);
+
+    const coasterTop = new THREE.Mesh(new THREE.CircleGeometry(0.084, 32), coasterMat);
+    coasterTop.rotation.x = -Math.PI / 2;
+    coasterTop.position.set(-0.37, tableH + 0.0086, 0.08);
+    this.batakMarkersGroup.add(coasterTop);
+
+    // 2. Neat captured mini-trick stacks next to each seat
+    const stackCoords = [
+      { x: 0.34, z: 0.38, rotY: 0.14 },
+      { x: 0.44, z: -0.26, rotY: -Math.PI / 2 + 0.12 },
+      { x: -0.34, z: -0.38, rotY: Math.PI + 0.1 },
+      { x: -0.44, z: 0.26, rotY: Math.PI / 2 - 0.12 },
+    ];
+    const trickBookGeo = new THREE.BoxGeometry(0.068, 0.0055, 0.095);
+    const trickBookMat = new THREE.MeshStandardMaterial({ color: 0x7f1d1d, roughness: 0.55, metalness: 0.08 });
+    const trickEdgeMat = new THREE.MeshStandardMaterial({ color: 0xf4efe4, roughness: 0.7 });
+
+    for (let s = 0; s < 4; s++) {
+      const count = Math.min(13, Math.max(0, Number(tricksByVisualSeat[s]) || 0));
+      if (count <= 0) continue;
+      const anchor = stackCoords[s];
+      for (let t = 0; t < count; t++) {
+        const brick = new THREE.Mesh(trickBookGeo, [
+          trickEdgeMat,
+          trickEdgeMat,
+          trickBookMat,
+          trickEdgeMat,
+          trickEdgeMat,
+          trickEdgeMat,
+        ]);
+        const jitter = (t % 2 === 0 ? 1 : -1) * 0.04;
+        brick.position.set(anchor.x, tableH + 0.003 + t * 0.0058, anchor.z);
+        brick.rotation.y = anchor.rotY + jitter;
+        this.batakMarkersGroup.add(brick);
       }
     }
   }
@@ -4161,7 +4343,9 @@ export class VRCardScene {
     if (!tableCards || tableCards.length === 0) return;
 
     const defaultNames = ['Siz', 'Hasan Dayı', 'Hayrettin', 'Serdar'];
-    const seatPillColors = ['#10b981', '#f59e0b', '#3b82f6', '#a855f7'];
+    const seatPillColors = this.isPairedBatak
+      ? ['#10b981', '#f59e0b', '#10b981', '#f59e0b']
+      : ['#10b981', '#f59e0b', '#3b82f6', '#a855f7'];
 
     // Check if these cards belong to a Batak trick (Pişti always uses stacked center layout)
     const isTrick = this.activeGameType === 'BATAK';
@@ -4191,7 +4375,8 @@ export class VRCardScene {
         this.tableCenterGroup.add(cardMesh);
 
         // High-contrast 3D Card + Player Callout Badge facing viewer
-        const pName = (seat === 0) ? 'Siz' : (this.tablePlayers?.[seat]?.name || defaultNames[seat]);
+        const rawName = (seat === 0) ? 'Siz' : (this.tablePlayers?.[seat]?.name || defaultNames[seat]);
+        const pName = this.isPairedBatak && seat === 2 ? `🤝 ${rawName}` : rawName;
         const badge = this.createPlayedCardBadge(pName, card, seatPillColors[seat] || '#3b82f6');
         badge.position.set(layout.x, layout.badgeY, layout.badgeZ);
         badge.rotation.x = -0.48;

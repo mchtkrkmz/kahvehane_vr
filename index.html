@@ -168,6 +168,40 @@
           <span class="w-card-title">İHALELİ BATAK</span>
         </button>
 
+        <!-- 3b. EŞLİ BATAK -->
+        <button id="wcard-esli-batak" class="w-game-card" type="button" data-game="ESLI_BATAK">
+          <div class="w-card-art w-art-esli">
+            <svg viewBox="0 0 240 210" class="w-card-svg" xmlns="http://www.w3.org/2000/svg">
+              <defs>
+                <linearGradient id="gArtEsli" x1="0" y1="0" x2="1" y2="1">
+                  <stop offset="0%" stop-color="#0F766E"/>
+                  <stop offset="100%" stop-color="#064E3B"/>
+                </linearGradient>
+              </defs>
+              <rect width="240" height="210" rx="18" fill="url(#gArtEsli)"/>
+              <ellipse cx="120" cy="176" rx="78" ry="14" fill="rgba(4,28,22,0.42)"/>
+              <!-- Left Partner Ace of Spades -->
+              <g transform="translate(38 40) rotate(-14 40 60)">
+                <rect width="80" height="120" rx="9" fill="#FFFFFF" stroke="#A7F3D0" stroke-width="2"/>
+                <text x="11" y="25" font-family="Montserrat, sans-serif" font-weight="800" font-size="18" fill="#0F172A">A</text>
+                <text x="12" y="40" font-size="14" fill="#0F172A">♠</text>
+                <path d="M40 48C40 48 25 63 25 71C25 76 29 79 33 79C36 79 38 77.5 39 76C38.8 80 37.3 83 34.5 85.5H45.5C42.7 83 41.2 80 41 76C42 77.5 44 79 47 79C51 79 55 76 55 71C55 63 40 48 40 48Z" fill="#0F172A"/>
+              </g>
+              <!-- Right Partner Ace of Hearts -->
+              <g transform="translate(116 40) rotate(14 40 60)">
+                <rect width="80" height="120" rx="9" fill="#FFFFFF" stroke="#FDE68A" stroke-width="2"/>
+                <text x="11" y="25" font-family="Montserrat, sans-serif" font-weight="800" font-size="18" fill="#BE123C">A</text>
+                <text x="12" y="40" font-size="14" fill="#BE123C">♥</text>
+                <path d="M40 84C40 84 22 69 22 57C22 51 27 46 32.5 46C36.2 46 38.8 48.2 40 50.8C41.2 48.2 43.8 46 47.5 46C53 46 58 51 58 57C58 69 40 84 40 84Z" fill="#BE123C"/>
+              </g>
+              <!-- Gold 2v2 Partnership Seal -->
+              <circle cx="120" cy="146" r="24" fill="#064E3B" stroke="#FBBF24" stroke-width="3.5"/>
+              <text x="120" y="151" text-anchor="middle" font-family="Montserrat, sans-serif" font-weight="900" font-size="15" fill="#FEF08A">2v2</text>
+            </svg>
+          </div>
+          <span class="w-card-title">EŞLİ BATAK</span>
+        </button>
+
         <!-- 4. PİŞTİ -->
         <button id="wcard-pisti" class="w-game-card" type="button" data-game="PISTI">
           <div class="w-card-art w-art-pisti">
@@ -400,8 +434,18 @@
       <div id="action-buttons-container" class="action-button-row"></div>
     </div>
 
-    <!-- Bottom Stack (Mobile Live Played Stage + Interactive Hand/Istaka Dock + Controls/Log) -->
+    <!-- Bottom Stack (Partner Hand Drawer + Mobile Live Played Stage + Interactive Hand/Istaka Dock + Controls/Log) -->
     <div class="bottom-dock-stack">
+      <div id="partner-hand-drawer" class="partner-hand-drawer interactive hidden" aria-label="Eşinizin Elindeki Kartlar">
+        <div id="partner-hand-header" class="partner-drawer-head">
+          <span id="partner-hand-title" class="partner-drawer-title">🤝 Eşinizin Eli</span>
+          <div class="partner-drawer-actions">
+            <button id="btn-partner-drawer-auto" class="partner-drawer-btn" type="button" title="Eşin kartlarını kendiniz oynayın veya bota bırakın">🎮 Ben Oynat</button>
+            <button id="btn-close-partner-drawer" class="partner-drawer-btn close" type="button" title="Paneli Gizle">✕</button>
+          </div>
+        </div>
+        <div id="partner-hand-cards" class="partner-drawer-cards"></div>
+      </div>
       <div id="mobile-played-stage" class="mobile-played-stage interactive" aria-live="polite" aria-label="Masada Atılan Kartlar" style="display: none;"></div>
       <div id="mobile-hand-dock" class="mobile-hand-dock interactive" aria-label="Mobil El ve Istaka Paneli" style="display: none;">
         <div id="mobile-info-strip" class="mobile-info-strip" style="display: none;"></div>
@@ -468,8 +512,14 @@
             </button>
           </div>
 
-          <!-- Batak Specific Controls (Only in Batak) -->
+          <!-- Batak Specific Controls (Only in Batak / Eşli Batak) -->
           <div id="batak-card-controls" style="display: none; gap: 8px; align-items: center;">
+            <button id="btn-toggle-partner-hand" class="glass-btn" style="display: none;" title="Eşinizin Elindeki Kartları Göster / Gizle">
+              <span>👁️</span> Eşin Eli
+            </button>
+            <button id="btn-toggle-partner-auto" class="glass-btn" style="display: none;" title="İhaleyi Aldığınızda Eşin Kartlarını Kendiniz Oynayın veya Bota Bırakın">
+              <span>🎮</span> Eş: Ben Oynat
+            </button>
             <button id="btn-sort-cards" class="glass-btn" title="Kartları Renklerine ve Büyüklüklerine Göre Sırala">
               <span>🃏</span> Kartları Sırala
             </button>
@@ -504,6 +554,12 @@
           <div class="game-icon">♠️</div>
           <div class="game-name">İhaleli Batak</div>
           <div class="game-tag">4 Kişilik • En Az 10 Tur • Koz</div>
+        </div>
+
+        <div class="game-card-btn" id="opt-esli-batak">
+          <div class="game-icon">🤝</div>
+          <div class="game-name">Eşli Batak</div>
+          <div class="game-tag">2v2 Takımlı • Gerçek Kurallar • Açık Eş Eli</div>
         </div>
 
         <div class="game-card-btn" id="opt-okey101">
@@ -564,6 +620,7 @@
         <label class="form-label">Oyun Türü Seçin:</label>
         <div class="mp-game-selector">
           <div class="mp-choice-btn selected" data-game="BATAK">♠️ Batak</div>
+          <div class="mp-choice-btn" data-game="ESLI_BATAK">🤝 Eşli Batak</div>
           <div class="mp-choice-btn" data-game="OKEY101">💯 101 Okey</div>
           <div class="mp-choice-btn" data-game="OKEY">🀄 Klasik Okey</div>
           <div class="mp-choice-btn" data-game="PISTI">🃏 Pişti</div>

@@ -400,17 +400,18 @@ export class AIAdvisorEngine {
   }
 
   // ==========================================
-  // 3. İHALELİ BATAK AI ADVISOR
+  // 3. İHALELİ & EŞLİ BATAK AI ADVISOR
   // ==========================================
   getBatakAdvice(gameEngine, seatIndex = 0) {
     if (!gameEngine || !gameEngine.players || !gameEngine.players[seatIndex]) return null;
 
     const player = gameEngine.players[seatIndex];
     const hand = [...player.hand];
+    const isPaired = Boolean(gameEngine.isPairedMode?.());
 
     // A. Bidding Phase Advisor
     if (gameEngine.gameState === 'BIDDING') {
-      return this.getBatakBiddingAdvice(hand, gameEngine.highestBid);
+      return this.getBatakBiddingAdvice(hand, gameEngine.highestBid, isPaired);
     }
 
     // B. Playing Phase Advisor
@@ -426,61 +427,83 @@ export class AIAdvisorEngine {
 
       // If opening trick
       if (currentTrick.length === 0) {
-        // Lead with high non-trump cards (Aces/Kings) to secure quick tricks
-        const highNonTrumps = legalCards.filter(c => c.suit !== trumpSuit && c.value >= 13);
-        if (highNonTrumps.length > 0) {
-          bestCard = highNonTrumps[0];
-          reason = `👑 **Ele Başlama:** Güçlü **${bestCard.suitName} ${bestCard.rank}** ile eli başlatın ve karşıdan büyük kartları çekin.`;
-        } else {
-          // Play lowest safe card
-          bestCard = legalCards.reduce((min, c) => c.value < min.value ? c : min, legalCards[0]);
-          reason = `🛡️ **Düşük Başlangıç:** Kozlarınızı korumak için küçük **${bestCard.suitName} ${bestCard.rank}** ile başlayın.`;
+        let foundRuffLead = false;
+        if (isPaired) {
+          const partnerIdx = gameEngine.getPartnerIndex(seatIndex);
+          const partnerHand = gameEngine.players[partnerIdx]?.hand || [];
+          const partnerHasTrump = partnerHand.some((c) => c.suit === trumpSuit);
+          if (partnerHasTrump) {
+            const ruffLeads = legalCards.filter(
+              (c) => c.suit !== trumpSuit && !partnerHand.some((pc) => pc.suit === c.suit)
+            );
+            if (ruffLeads.length > 0) {
+              ruffLeads.sort((a, b) => a.value - b.value);
+              bestCard = ruffLeads[0];
+              reason = `🤝 **Eşe Çaktırma Fırsatı:** Eşinizde **${bestCard.suitName}** yok ve kozu var! Küçük **${bestCard.suitName} ${bestCard.rank}** açarak eli eşinize çaktırın.`;
+              foundRuffLead = true;
+            }
+          }
+        }
+        if (!foundRuffLead) {
+          const highNonTrumps = legalCards.filter((c) => c.suit !== trumpSuit && c.value >= 13);
+          if (highNonTrumps.length > 0) {
+            bestCard = highNonTrumps[0];
+            reason = `👑 **Ele Başlama:** Güçlü **${bestCard.suitName} ${bestCard.rank}** ile eli başlatın ve karşıdan büyük kartları çekin.`;
+          } else {
+            bestCard = legalCards.reduce((min, c) => (c.value < min.value ? c : min), legalCards[0]);
+            reason = `🛡️ **Düşük Başlangıç:** Kozlarınızı korumak için küçük **${bestCard.suitName} ${bestCard.rank}** ile başlayın.`;
+          }
         }
       } else {
-        // Responding to trick
-        const leadSuit = currentTrick[0].card.suit;
-        const highestOnTable = currentTrick.reduce((max, t) => (t.card?.value || 0) > (max?.value || 0) ? t.card : max, currentTrick[0].card);
-
-        // Can we win with lead suit?
-        const winningSuitCards = legalCards.filter(c => c.suit === leadSuit && c.value > highestOnTable.value);
-        if (winningSuitCards.length > 0) {
-          // Play just high enough
-          winningSuitCards.sort((a, b) => a.value - b.value);
-          bestCard = winningSuitCards[0];
-          reason = `🏆 **Eli Alma:** **${bestCard.suitName} ${bestCard.rank}** atarak yerdeki eli garantileyin.`;
+        const currentWinner = gameEngine.getTrickWinningPlay?.(currentTrick) || null;
+        if (isPaired && currentWinner && gameEngine.arePartners?.(seatIndex, currentWinner.playerIndex)) {
+          const lowest = [...legalCards].sort((a, b) => a.value - b.value)[0];
+          bestCard = lowest;
+          reason = `🤝 **Eşiniz Eli Alıyor:** Büyük kart harcamadan en küçük **${bestCard.suitName} ${bestCard.rank}** kartını bırakın.`;
         } else {
-          // If we have trumps and cannot follow lead suit
-          const trumps = legalCards.filter(c => c.suit === trumpSuit);
-          if (trumps.length > 0 && leadSuit !== trumpSuit) {
-            trumps.sort((a, b) => a.value - b.value);
-            bestCard = trumps[0];
-            reason = `⚡ **Koz Çakma:** Yerdeki renginiz yok, **${bestCard.suitName} ${bestCard.rank}** koz çakarak eli alın!`;
+          const leadSuit = currentTrick[0].card.suit;
+          const highestOnTable = currentWinner?.card || currentTrick[0].card;
+          const winningSuitCards = legalCards.filter((c) => {
+            if (highestOnTable.suit === trumpSuit) {
+              return c.suit === trumpSuit && c.value > highestOnTable.value;
+            }
+            return c.suit === leadSuit && c.value > highestOnTable.value;
+          });
+          if (winningSuitCards.length > 0) {
+            winningSuitCards.sort((a, b) => a.value - b.value);
+            bestCard = winningSuitCards[0];
+            reason = `🏆 **Eli Alma:** **${bestCard.suitName} ${bestCard.rank}** atarak yerdeki eli garantileyin.`;
           } else {
-            // Throw lowest useless card
-            legalCards.sort((a, b) => a.value - b.value);
-            bestCard = legalCards[0];
-            reason = `💡 **Kağıt Kaçma:** Eli alamıyorsunuz, en küçük **${bestCard.suitName} ${bestCard.rank}** kartını verin.`;
+            const trumps = legalCards.filter((c) => c.suit === trumpSuit);
+            if (trumps.length > 0 && leadSuit !== trumpSuit && highestOnTable.suit !== trumpSuit) {
+              trumps.sort((a, b) => a.value - b.value);
+              bestCard = trumps[0];
+              reason = `⚡ **Koz Çakma:** Yerdeki renginiz yok, **${bestCard.suitName} ${bestCard.rank}** koz çakarak eli alın!`;
+            } else {
+              const sortedLow = [...legalCards].sort((a, b) => a.value - b.value);
+              bestCard = sortedLow[0];
+              reason = `💡 **Kağıt Kaçma:** Eli alamıyorsunuz, en küçük **${bestCard.suitName} ${bestCard.rank}** kartını verin.`;
+            }
           }
         }
       }
 
       return {
-        gameType: 'BATAK',
+        gameType: isPaired ? 'ESLI_BATAK' : 'BATAK',
         phase: 'PLAYING',
         recommendedCard: bestCard,
         cardId: bestCard.id,
         reason,
-        summary: reason
+        summary: reason,
       };
     }
 
     return null;
   }
 
-  getBatakBiddingAdvice(hand, currentHighestBid) {
-    // Estimate trick potential
+  getBatakBiddingAdvice(hand, currentHighestBid, isPaired = false) {
     const suits = { S: [], H: [], D: [], C: [] };
-    hand.forEach(c => {
+    hand.forEach((c) => {
       if (suits[c.suit]) suits[c.suit].push(c);
     });
 
@@ -490,7 +513,7 @@ export class AIAdvisorEngine {
     for (const suit in suits) {
       const cards = suits[suit];
       let tricks = 0;
-      cards.forEach(c => {
+      cards.forEach((c) => {
         if (c.value === 14) tricks += 1.0;
         else if (c.value === 13 && cards.length >= 2) tricks += 0.8;
         else if (c.value === 12 && cards.length >= 3) tricks += 0.5;
@@ -504,26 +527,29 @@ export class AIAdvisorEngine {
       }
     }
 
-    const estimatedBid = Math.max(0, Math.floor(maxTrickEstimate));
+    const totalEstimate = isPaired ? Math.min(12, maxTrickEstimate + 2.2) : maxTrickEstimate;
+    const estimatedBid = Math.max(0, Math.floor(totalEstimate));
     const canBid = estimatedBid > currentHighestBid;
     const suitNames = { S: 'Maça ♠', H: 'Kupa ♥', D: 'Karo ♦', C: 'Sinek ♣' };
 
     let reason = '';
     if (canBid && estimatedBid >= 5) {
-      reason = `🌟 **İhale Tavsiyesi:** Eliniz **${suitNames[bestSuit]}** kozuyla yaklaşık **${estimatedBid} el** alabilir. İhaleye girebilirsiniz!`;
+      reason = isPaired
+        ? `🤝 **Eşli İhale Tavsiyesi:** Eşinizin ortalama desteğiyle **${suitNames[bestSuit]}** kozunda yaklaşık **${estimatedBid} el** alabilirsiniz. İhaleye girebilirsiniz!`
+        : `🌟 **İhale Tavsiyesi:** Eliniz **${suitNames[bestSuit]}** kozuyla yaklaşık **${estimatedBid} el** alabilir. İhaleye girebilirsiniz!`;
     } else {
       reason = `✋ **Pas Tavsiyesi:** Mevcut ihale (${currentHighestBid}) el gücünüzün üstünde. Pas geçmeniz daha güvenli.`;
     }
 
     return {
-      gameType: 'BATAK',
+      gameType: isPaired ? 'ESLI_BATAK' : 'BATAK',
       phase: 'BIDDING',
       recommendedBid: canBid ? estimatedBid : 0,
       bestSuit,
       estimatedBid,
       canBid,
       reason,
-      summary: reason
+      summary: reason,
     };
   }
 }

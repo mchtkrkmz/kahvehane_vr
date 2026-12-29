@@ -62,11 +62,13 @@ function escapeHtml(str) {
 class AppManager {
   constructor() {
     this.scene = null;
-    this.currentGameType = 'OKEY101'; // 'OKEY101', 'OKEY', 'BATAK', 'PISTI'
+    this.currentGameType = 'OKEY101'; // 'OKEY101', 'OKEY', 'BATAK', 'ESLI_BATAK', 'PISTI'
     this.gameEngine = null;
     this.welcomeVisible = true;
     this.aiEnabled = false;
     this.currentAdvice = null;
+    this.partnerHandVisible = false;
+    this.selectedPartnerCardId = null;
 
     // Multiplayer & Solo Avatar State
     const savedAvatar = typeof localStorage !== 'undefined' ? localStorage.getItem('vr52_avatar') : null;
@@ -93,6 +95,7 @@ class AppManager {
       wcardOkey101: document.getElementById('wcard-okey101'),
       wcardOkey: document.getElementById('wcard-okey'),
       wcardBatak: document.getElementById('wcard-batak'),
+      wcardEsliBatak: document.getElementById('wcard-esli-batak'),
       wcardPisti: document.getElementById('wcard-pisti'),
       hudGameName: document.getElementById('hud-game-name'),
       hudTrump: document.getElementById('hud-trump'),
@@ -147,12 +150,15 @@ class AppManager {
       menuModal: document.getElementById('menu-modal'),
       btnCloseMenu: document.getElementById('btn-close-menu'),
       optBatak: document.getElementById('opt-batak'),
+      optEsliBatak: document.getElementById('opt-esli-batak'),
       optOkey101: document.getElementById('opt-okey101'),
       optOkey: document.getElementById('opt-okey'),
       optPisti: document.getElementById('opt-pisti'),
       btnStartGame: document.getElementById('btn-start-game'),
       okeyRackControls: document.getElementById('okey-rack-controls'),
       batakControls: document.getElementById('batak-card-controls'),
+      btnTogglePartnerHand: document.getElementById('btn-toggle-partner-hand'),
+      btnTogglePartnerAuto: document.getElementById('btn-toggle-partner-auto'),
       btnSortCards: document.getElementById('btn-sort-cards'),
       btnAISort: document.getElementById('btn-ai-sort'),
       btnOpen101: document.getElementById('btn-open-101'),
@@ -166,6 +172,11 @@ class AppManager {
       btnSortColor: document.getElementById('btn-sort-color'),
       btnSortNumber: document.getElementById('btn-sort-number'),
       btnPhotoDemo: document.getElementById('btn-photo-demo'),
+      partnerHandDrawer: document.getElementById('partner-hand-drawer'),
+      partnerHandTitle: document.getElementById('partner-hand-title'),
+      btnPartnerDrawerAuto: document.getElementById('btn-partner-drawer-auto'),
+      btnClosePartnerDrawer: document.getElementById('btn-close-partner-drawer'),
+      partnerHandCards: document.getElementById('partner-hand-cards'),
       mobilePlayedStage: document.getElementById('mobile-played-stage'),
       mobileHandDock: document.getElementById('mobile-hand-dock'),
       mobileInfoStrip: document.getElementById('mobile-info-strip'),
@@ -346,6 +357,185 @@ class AppManager {
     this.renderPlayedCardsFeed();
   }
 
+  isBatakGame(type = this.currentGameType) {
+    return type === 'BATAK' || type === 'ESLI_BATAK';
+  }
+
+  isEsliBatak() {
+    return this.currentGameType === 'ESLI_BATAK' || this.gameEngine?.mode === 'ESLI';
+  }
+
+  getPartnerEngineSeat() {
+    return (this.getMySeat() + 2) % 4;
+  }
+
+  canControlPartnerNow() {
+    if (!this.isEsliBatak() || !this.gameEngine) return false;
+    const mySeat = this.getMySeat();
+    const pSeat = this.getPartnerEngineSeat();
+    return Boolean(
+      this.gameEngine.isPartnerControlledBySeat?.(mySeat, pSeat) &&
+        this.gameEngine.currentTurn === pSeat &&
+        (this.gameEngine.currentTrick?.length || 0) < 4
+    );
+  }
+
+  triggerHapticFeedback(pattern = 15) {
+    try {
+      if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+        navigator.vibrate(pattern);
+      }
+    } catch {
+      // ignore unsupported vibration API
+    }
+  }
+
+  togglePartnerHand(forceState = null) {
+    if (!this.isEsliBatak()) return;
+    this.partnerHandVisible = typeof forceState === 'boolean' ? forceState : !this.partnerHandVisible;
+    this.refreshCurrentGameViews();
+  }
+
+  togglePartnerAutoControl() {
+    if (!this.isEsliBatak() || !this.gameEngine) return;
+    const next = !this.gameEngine.declarerControlsPartner;
+    if (this.isMultiplayerGuest()) {
+      networkManager.sendPlayerAction('BATAK_PARTNER_CONTROL', { enabled: next });
+    } else {
+      this.gameEngine.setDeclarerControlsPartner?.(next);
+    }
+    this.appendLog(
+      next
+        ? '🎮 İhaleyi aldığınızda eşinizin kartlarını siz oynayacaksınız.'
+        : '🤖 Eşinizin kartlarını artık yardımcı bot oynayacak.'
+    );
+    this.refreshCurrentGameViews();
+  }
+
+  dispatchPlayCardForSeat(targetSeat, cardId) {
+    const mySeat = this.getMySeat();
+    if (this.isMultiplayerGuest()) {
+      networkManager.sendPlayerAction('PLAY_CARD', { cardId, targetSeat });
+    } else {
+      this.gameEngine?.playCard(targetSeat, cardId);
+    }
+    if (targetSeat === mySeat) this.selectedCardId = null;
+    else this.selectedPartnerCardId = null;
+  }
+
+  handlePartnerCardSelected(card) {
+    if (!card || !this.isEsliBatak() || !this.gameEngine) return;
+    const pSeat = this.getPartnerEngineSeat();
+    if (!this.canControlPartnerNow()) {
+      soundFx.playButtonClick();
+      this.appendLog('ℹ️ Eşinizin kartlarını yalnızca ihaleyi aldığınızda ve sıra eşinizdeyken oynayabilirsiniz.');
+      return;
+    }
+    if (!this.gameEngine.isCardPlayable(pSeat, card.id)) {
+      soundFx.playButtonClick();
+      this.triggerHapticFeedback([18, 28, 18]);
+      const reason = this.gameEngine.getIllegalCardReason?.(pSeat, card.id);
+      this.appendLog(`⚠️ Eş Kural İhlali: ${reason || 'Bu kart eşin elinden oynanamaz!'}`);
+      return;
+    }
+    this.triggerHapticFeedback(20);
+    this.dispatchPlayCardForSeat(pSeat, card.id);
+  }
+
+  renderPartnerHandDrawer() {
+    const drawer = this.dom.partnerHandDrawer;
+    const cardsEl = this.dom.partnerHandCards;
+    if (!drawer || !cardsEl) return;
+
+    const isPaired = this.isEsliBatak() && Boolean(this.gameEngine) && !this.welcomeVisible;
+    const gs = this.gameEngine?.gameState;
+    const canShowGamePhase = gs === 'BIDDING' || gs === 'CHOOSE_TRUMP' || gs === 'PLAYING';
+    const isPartnerControlTurn = this.canControlPartnerNow();
+    const shouldShow = isPaired && canShowGamePhase && (this.partnerHandVisible || isPartnerControlTurn);
+
+    // Keep desktop/toolbar buttons synced
+    if (this.dom.btnTogglePartnerHand) {
+      this.dom.btnTogglePartnerHand.style.display = isPaired ? 'inline-flex' : 'none';
+      this.dom.btnTogglePartnerHand.classList.toggle('active', Boolean(this.partnerHandVisible));
+      this.dom.btnTogglePartnerHand.innerHTML = this.partnerHandVisible
+        ? '<span>🙈</span> Eşin Elini Gizle'
+        : '<span>👁️</span> Eşin Eli';
+    }
+    const isDeclarerMe =
+      isPaired &&
+      this.gameEngine?.highestBidderIndex === this.getMySeat() &&
+      Boolean(this.gameEngine?.players?.[this.getPartnerEngineSeat()]?.isBot);
+    const manualOn = Boolean(this.gameEngine?.declarerControlsPartner !== false);
+    if (this.dom.btnTogglePartnerAuto) {
+      this.dom.btnTogglePartnerAuto.style.display = isDeclarerMe ? 'inline-flex' : 'none';
+      this.dom.btnTogglePartnerAuto.innerHTML = manualOn
+        ? '<span>🎮</span> Eş: Ben Oynat'
+        : '<span>🤖</span> Eş: Bot Oynasın';
+    }
+    if (this.dom.btnPartnerDrawerAuto) {
+      this.dom.btnPartnerDrawerAuto.style.display = isDeclarerMe ? 'inline-flex' : 'none';
+      this.dom.btnPartnerDrawerAuto.classList.toggle('active', manualOn);
+      this.dom.btnPartnerDrawerAuto.textContent = manualOn ? '🎮 Ben Oynat' : '🤖 Bot Oynasın';
+    }
+
+    if (!shouldShow) {
+      drawer.classList.add('hidden');
+      drawer.classList.remove('partner-turn-active');
+      return;
+    }
+
+    const pSeat = this.getPartnerEngineSeat();
+    const partner = this.gameEngine.players?.[pSeat];
+    const rawHand = Array.isArray(partner?.hand) ? partner.hand : [];
+    const suitOrder = { S: 0, H: 1, D: 2, C: 3 };
+    const sorted = [...rawHand].sort((a, b) => {
+      const sDiff = (suitOrder[a.suit] ?? 0) - (suitOrder[b.suit] ?? 0);
+      if (sDiff !== 0) return sDiff;
+      return (b.value ?? 0) - (a.value ?? 0);
+    });
+
+    const pName = String(partner?.name || 'Eşiniz').replace(/\s*\(Bot\)/i, '').trim();
+    if (this.dom.partnerHandTitle) {
+      this.dom.partnerHandTitle.textContent = isPartnerControlTurn
+        ? `🤝 SIRA EŞİNİZDE (${pName}) — Bir kart seçip oynayın (${sorted.length} kart)`
+        : `🤝 Eşinizin Eli: ${pName} (${sorted.length} kart • ${partner?.tricksTaken || 0} el)`;
+    }
+    drawer.classList.remove('hidden');
+    drawer.classList.toggle('partner-turn-active', isPartnerControlTurn);
+
+    const legalSet = isPartnerControlTurn
+      ? new Set((this.gameEngine.getLegalCards(pSeat) || []).map((c) => c.id))
+      : null;
+    const activeTrump = gs === 'PLAYING' ? this.gameEngine.trumpSuit : null;
+
+    cardsEl.innerHTML = '';
+    if (sorted.length === 0) {
+      cardsEl.innerHTML = '<span style="color:#a7f3d0; font-size:0.78rem; padding:4px;">Eşinizin elinde kart kalmadı.</span>';
+      return;
+    }
+
+    sorted.forEach((card) => {
+      const meta = getCardMeta(card);
+      const isPlayable = !isPartnerControlTurn || !legalSet || legalSet.has(card.id);
+      const isTrump = Boolean(activeTrump && card.suit === activeTrump);
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `partner-mini-card ${meta.isRed ? 'red' : 'black'}${isPartnerControlTurn ? ' controllable' : ''}${isTrump ? ' trump-card' : ''}${isPartnerControlTurn && !isPlayable ? ' disabled' : ''}${this.selectedPartnerCardId === card.id ? ' selected' : ''}`;
+      btn.setAttribute('aria-label', `Eş kartı: ${meta.suitName} ${meta.court || meta.rank}`);
+      btn.innerHTML = `
+        ${isTrump ? '<span class="partner-mini-crown">★</span>' : ''}
+        <span class="partner-mini-rank">${escapeHtml(meta.rank)}</span>
+        ${getSuitSvg(meta.suitId, 'partner-mini-suit')}
+      `;
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (!isPartnerControlTurn) return;
+        this.handlePartnerCardSelected(card);
+      });
+      cardsEl.appendChild(btn);
+    });
+  }
+
   renderMobileHandDock() {
     const dock = this.dom.mobileHandDock;
     if (!dock) return;
@@ -360,6 +550,9 @@ class AppManager {
     const myPlayer = this.getMyPlayer();
     const hand = Array.isArray(myPlayer?.hand) ? myPlayer.hand : [];
     const isOkeyType = this.currentGameType === 'OKEY' || this.currentGameType === 'OKEY101';
+    const isBatak = this.isBatakGame();
+    const isPaired = this.isEsliBatak();
+    dock.classList.toggle('card-felt-mode', !isOkeyType);
     const hasAI = this.hasAIAccess();
     const canSort = this.canAutoSort();
     const advice = hasAI && this.aiEnabled ? this.currentAdvice : null;
@@ -374,12 +567,12 @@ class AppManager {
     const isMyTurn =
       this.gameEngine.currentTurn === mySeat &&
       isPlayingState &&
-      (this.currentGameType !== 'BATAK' || (this.gameEngine.currentTrick?.length || 0) < 4);
+      (!isBatak || (this.gameEngine.currentTrick?.length || 0) < 4);
 
     const prevCardScroll = this.dom.mobileCardsTray?.scrollLeft || 0;
     const prevIstakaScroll = this.dom.mobileIstakaTray?.scrollLeft || 0;
 
-    // 0. Detailed Non-Blocking Mobile Info Strip (Gösterge, Okey, Deste, Yandan Taş / Koz)
+    // 0. Detailed Non-Blocking Mobile Info Strip (Okey: Gösterge/Okey/Deste | Batak: Koz/İhale/Takım El/Eşin Eli)
     const infoStrip = this.dom.mobileInfoStrip;
     if (infoStrip) {
       infoStrip.innerHTML = '';
@@ -436,15 +629,65 @@ class AppManager {
           infoStrip.appendChild(b);
         }
         infoStrip.style.display = 'flex';
+      } else if (isBatak) {
+        const gs = this.gameEngine.gameState;
+        if (gs === 'PLAYING' || gs === 'ROUND_OVER') {
+          const trumpObj = SUITS[this.gameEngine.trumpSuit] || SUITS.S;
+          const tb = document.createElement('span');
+          tb.className = 'm-info-badge okey';
+          tb.innerHTML = `Koz <strong style="color:${trumpObj.isRed ? '#fca5a5' : '#93c5fd'}">${trumpObj.symbol} ${trumpObj.name}</strong>`;
+          infoStrip.appendChild(tb);
+        }
+        if (this.gameEngine.highestBidderIndex >= 0) {
+          const bidderName = String(this.gameEngine.players?.[this.gameEngine.highestBidderIndex]?.name || '')
+            .replace(/\s*\(Bot\)/i, '')
+            .trim();
+          const bb = document.createElement('span');
+          bb.className = 'm-info-badge';
+          bb.textContent = `🔔 İhale: ${this.gameEngine.highestBid} (${bidderName || 'İhaleci'})`;
+          infoStrip.appendChild(bb);
+        }
+        if (isPaired) {
+          const myTeam = this.gameEngine.getTeamIndex?.(mySeat) ?? (mySeat % 2);
+          const oppTeam = 1 - myTeam;
+          const ourTricks = this.gameEngine.getTeamTricks?.(myTeam) || 0;
+          const oppTricks = this.gameEngine.getTeamTricks?.(oppTeam) || 0;
+          const teamBadge = document.createElement('span');
+          teamBadge.className = 'm-info-badge';
+          teamBadge.textContent = `🤝 Biz: ${ourTricks} • ⚔️ Rakip: ${oppTricks}`;
+          infoStrip.appendChild(teamBadge);
+
+          const pSeat = this.getPartnerEngineSeat();
+          const pCount = this.gameEngine.players?.[pSeat]?.hand?.length || 0;
+          const pBtn = document.createElement('button');
+          pBtn.type = 'button';
+          pBtn.className = `m-info-badge actionable${this.partnerHandVisible ? ' okey' : ''}`;
+          pBtn.textContent = `${this.partnerHandVisible ? '🙈 Gizle' : '👁️ Eşin Eli'} (${pCount})`;
+          pBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            soundFx.playButtonClick();
+            this.triggerHapticFeedback(14);
+            this.partnerHandVisible = !this.partnerHandVisible;
+            this.refreshCurrentGameViews();
+          });
+          infoStrip.appendChild(pBtn);
+        } else {
+          const trBadge = document.createElement('span');
+          trBadge.className = 'm-info-badge';
+          trBadge.textContent = `🏆 El: ${myPlayer?.tricksTaken || 0}`;
+          infoStrip.appendChild(trBadge);
+        }
+        infoStrip.style.display = 'flex';
       } else {
         infoStrip.style.display = 'none';
       }
     }
 
-    // 0b. Contextual Mobile Action Strip (101 Aç, 5 Çift Aç, Taş İşle, Okey Al, Gösterge, Bitir, Taş At)
+    // 0b. Contextual Mobile Action Strip (Okey Actions | Batak Bidding/Trump/Round-End | Pişti Round-End)
     const actionBar = this.dom.mobileActionBar;
     if (actionBar) {
       actionBar.innerHTML = '';
+      actionBar.classList.remove('bidding-grid');
       if (isOkeyType) {
         const actions = this.getOkeyAvailableActions();
         if (actions.length > 0) {
@@ -464,6 +707,101 @@ class AppManager {
         } else {
           actionBar.style.display = 'none';
         }
+      } else if (isBatak && this.gameEngine.gameState === 'BIDDING' && this.gameEngine.bidTurn === mySeat) {
+        actionBar.classList.add('bidding-grid');
+        const passBtn = document.createElement('button');
+        passBtn.type = 'button';
+        passBtn.className = 'm-act-btn danger';
+        passBtn.textContent = 'Pas';
+        passBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          soundFx.playButtonClick();
+          this.triggerHapticFeedback(18);
+          this.dispatchBatakBid(0);
+          this.hideActionPanel();
+        });
+        actionBar.appendChild(passBtn);
+
+        const minBid = Math.max(5, (this.gameEngine.highestBid || 0) + 1);
+        for (let b = minBid; b <= 13; b++) {
+          const bidBtn = document.createElement('button');
+          bidBtn.type = 'button';
+          bidBtn.className = 'm-act-btn gold';
+          bidBtn.textContent = `${b}`;
+          bidBtn.title = `${b} El Teklif Ver`;
+          bidBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            soundFx.playButtonClick();
+            this.triggerHapticFeedback(22);
+            this.dispatchBatakBid(b);
+            this.hideActionPanel();
+          });
+          actionBar.appendChild(bidBtn);
+        }
+        actionBar.style.display = 'flex';
+      } else if (isBatak && this.gameEngine.gameState === 'CHOOSE_TRUMP' && this.gameEngine.highestBidderIndex === mySeat) {
+        actionBar.classList.add('bidding-grid');
+        [
+          { key: 'S', label: '♠ Maça', cls: 'primary' },
+          { key: 'H', label: '♥ Kupa', cls: 'danger' },
+          { key: 'D', label: '♦ Karo', cls: 'danger' },
+          { key: 'C', label: '♣ Sinek', cls: 'emerald' },
+        ].forEach((s) => {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = `m-act-btn ${s.cls}`;
+          btn.textContent = s.label;
+          btn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            soundFx.playButtonClick();
+            this.triggerHapticFeedback(25);
+            this.dispatchBatakTrump(s.key);
+            this.hideActionPanel();
+          });
+          actionBar.appendChild(btn);
+        });
+        actionBar.style.display = 'flex';
+      } else if (isBatak && this.gameEngine.gameState === 'ROUND_OVER') {
+        const batakEndActions = [];
+        const round = this.gameEngine.currentRound || 1;
+        const total = this.gameEngine.totalRounds || 10;
+        const hasTieOvertime = isPaired && this.gameEngine.teamScores?.[0] === this.gameEngine.teamScores?.[1] && round >= total;
+        if (!this.isMultiplayerGuest() && (round < total || hasTieOvertime)) {
+          batakEndActions.push({
+            label: hasTieOvertime ? '⚖️ Uzatma Eli' : `▶️ ${round + 1}. Tur`,
+            cls: 'emerald',
+            onClick: () => {
+              this.hideActionPanel();
+              this.gameEngine?.startNewRound();
+            },
+          });
+        }
+        batakEndActions.push({
+          label: '📋 Skorlar',
+          cls: 'primary',
+          onClick: () => {
+            this.dom.scoreboardPanel?.classList.remove('hidden');
+            this.renderScoreboard();
+          },
+        });
+        batakEndActions.push({
+          label: '🚪 Ayrıl',
+          cls: 'danger',
+          onClick: () => this.leaveCurrentGame(true),
+        });
+        batakEndActions.forEach((act) => {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = `m-act-btn ${act.cls}`.trim();
+          btn.textContent = act.label;
+          btn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            soundFx.playButtonClick();
+            act.onClick();
+          });
+          actionBar.appendChild(btn);
+        });
+        actionBar.style.display = 'flex';
       } else if (this.currentGameType === 'PISTI' && this.gameEngine.gameState === 'ROUND_OVER') {
         const pistiActions = [];
         if (!this.isMultiplayerGuest()) {
@@ -512,8 +850,9 @@ class AppManager {
     if (toolbar) {
       toolbar.innerHTML = '';
 
+      const partnerActive = this.canControlPartnerNow();
       const statusPill = document.createElement('span');
-      statusPill.className = `m-toolbar-pill${isMyTurn ? ' turn' : ''}`;
+      statusPill.className = `m-toolbar-pill${isMyTurn || partnerActive ? ' turn' : ''}`;
       if (isOkeyType) {
         const phaseTxt = isMyTurn
           ? this.gameEngine.turnPhase === 'DRAW'
@@ -532,18 +871,20 @@ class AppManager {
             ? '🃏 Dağıtılıyor'
             : this.gameEngine.gameState === 'ROUND_OVER'
               ? '🏁 El Bitti'
-              : this.currentGameType === 'BATAK' && this.gameEngine.gameState === 'BIDDING'
-                ? '🔔 İhale'
-                : this.currentGameType === 'BATAK' && this.gameEngine.gameState === 'CHOOSE_TRUMP'
-                  ? '👑 Koz'
-                  : isMyTurn
-                    ? '🟢 Sıranız'
-                    : '⏳ Rakip';
+              : isBatak && this.gameEngine.gameState === 'BIDDING'
+                ? this.gameEngine.bidTurn === mySeat ? '🔔 Teklifiniz' : '🔔 İhale'
+                : isBatak && this.gameEngine.gameState === 'CHOOSE_TRUMP'
+                  ? this.gameEngine.highestBidderIndex === mySeat ? '👑 Koz Seçin' : '👑 Koz'
+                  : partnerActive
+                    ? '🤝 Eşin Sırası'
+                    : isMyTurn
+                      ? '🟢 Sıranız'
+                      : '⏳ Rakip';
         statusPill.textContent = `${phaseTxt} • ${hand.length} Kart`;
       }
       toolbar.appendChild(statusPill);
 
-      if (this.currentGameType === 'BATAK' && this.gameEngine.trumpSuit && this.gameEngine.gameState === 'PLAYING') {
+      if (isBatak && this.gameEngine.trumpSuit && this.gameEngine.gameState === 'PLAYING') {
         const trumpSuit = SUITS[this.gameEngine.trumpSuit] || SUITS.S;
         const trumpPill = document.createElement('span');
         trumpPill.className = 'm-toolbar-pill';
@@ -673,11 +1014,11 @@ class AppManager {
           const selIdx = hand.findIndex((c) => c.id === selCard.id);
           const selMeta = getCardMeta(selCard);
           const isPlayable =
-            isMyTurn &&
-            (this.currentGameType !== 'BATAK' || this.gameEngine.isCardPlayable(mySeat, selCard.id));
+            isMyTurn && (!isBatak || this.gameEngine.isCardPlayable(mySeat, selCard.id));
           if (isPlayable) {
             addToolBtn(`🃏 Oyna (${selMeta.symbol} ${selMeta.rank})`, 'primary', () => {
               this.selectedCardId = null;
+              this.triggerHapticFeedback(20);
               this.dispatchPlayCard(selCard.id);
             });
           }
@@ -698,7 +1039,7 @@ class AppManager {
       }
     }
 
-    // 2. Render Card Tray (Batak & Pişti) or 2-Row Okey Istaka Tray (Okey & 101)
+    // 2. Render Card Tray (Batak / Eşli Batak & Pişti) or 2-Row Okey Istaka Tray (Okey & 101)
     const cardsTray = this.dom.mobileCardsTray;
     const istakaTray = this.dom.mobileIstakaTray;
     if (!cardsTray || !istakaTray) return;
@@ -746,10 +1087,9 @@ class AppManager {
       }
 
       const legalSet =
-        this.currentGameType === 'BATAK' && isMyTurn
-          ? new Set(this.gameEngine.getLegalCards(mySeat).map((c) => c.id))
-          : null;
+        isBatak && isMyTurn ? new Set(this.gameEngine.getLegalCards(mySeat).map((c) => c.id)) : null;
       const recCardId = advice?.recommendedCard?.id || null;
+      const activeTrump = isBatak && this.gameEngine.gameState === 'PLAYING' ? this.gameEngine.trumpSuit : null;
 
       hand.forEach((card, idx) => {
         const meta = getCardMeta(card);
@@ -758,10 +1098,11 @@ class AppManager {
         el.type = 'button';
         const isDisabled = Boolean(isMyTurn && legalSet && !legalSet.has(card.id));
         const isSelected = this.selectedCardId === card.id;
-        const isRec = recCardId === card.id;
+        const isRec = recCardId === card.id && !this.canControlPartnerNow();
+        const isTrumpCard = Boolean(activeTrump && card.suit === activeTrump);
 
-        el.className = `m-card ${meta.isRed ? 'red' : 'black'}${layout.isDense ? ' fan-dense' : ''}${isDisabled ? ' disabled' : ''}${isSelected ? ' selected' : ''}${isRec ? ' recommended' : ''}`;
-        el.setAttribute('aria-label', `${meta.suitName} ${meta.court || meta.rank}`);
+        el.className = `m-card ${meta.isRed ? 'red' : 'black'}${layout.isDense ? ' fan-dense' : ''}${isTrumpCard ? ' is-trump-card' : ''}${isDisabled ? ' disabled' : ''}${isSelected ? ' selected' : ''}${isRec ? ' recommended' : ''}`;
+        el.setAttribute('aria-label', `${meta.suitName} ${meta.court || meta.rank}${isTrumpCard ? ' (Koz)' : ''}`);
         if (pos) {
           el.style.width = `${layout.cardW}px`;
           el.style.height = `${layout.cardH}px`;
@@ -773,6 +1114,7 @@ class AppManager {
 
         el.innerHTML = `
           ${isRec ? '<span class="m-card-ai-badge">AI</span>' : ''}
+          ${isTrumpCard ? '<span class="m-card-trump-crown" title="Koz">★</span>' : ''}
           <div class="m-card-face">
             <div class="m-card-corner top">
               <span class="m-card-rank">${meta.rank}</span>
@@ -789,17 +1131,63 @@ class AppManager {
           </div>
         `;
 
+        // Swipe-up-to-play mobile gesture for snappy card play
+        let touchStartX = 0;
+        let touchStartY = 0;
+        let swipedUp = false;
+        el.addEventListener(
+          'touchstart',
+          (e) => {
+            const t = e.touches?.[0];
+            if (!t) return;
+            touchStartX = t.clientX;
+            touchStartY = t.clientY;
+            swipedUp = false;
+          },
+          { passive: true }
+        );
+        el.addEventListener(
+          'touchend',
+          (e) => {
+            const t = e.changedTouches?.[0];
+            if (!t || !isMyTurn) return;
+            const dy = t.clientY - touchStartY;
+            const dx = Math.abs(t.clientX - touchStartX);
+            if (dy < -42 && dx < 36) {
+              if (isBatak && !this.gameEngine.isCardPlayable(mySeat, card.id)) {
+                soundFx.playButtonClick();
+                this.triggerHapticFeedback([18, 28, 18]);
+                const reason = this.gameEngine.getIllegalCardReason?.(mySeat, card.id);
+                this.appendLog(`⚠️ Kural ihlali: ${reason || 'Bu kartı oynayamazsınız!'}`);
+                swipedUp = true;
+                return;
+              }
+              swipedUp = true;
+              this.selectedCardId = null;
+              this.triggerHapticFeedback(22);
+              this.dispatchPlayCard(card.id);
+            }
+          },
+          { passive: true }
+        );
+
         el.addEventListener('click', (e) => {
           e.stopPropagation();
+          if (swipedUp) {
+            swipedUp = false;
+            return;
+          }
           if (this.selectedCardId === card.id) {
             if (isMyTurn) {
-              if (this.currentGameType === 'BATAK' && !this.gameEngine.isCardPlayable(mySeat, card.id)) {
+              if (isBatak && !this.gameEngine.isCardPlayable(mySeat, card.id)) {
                 soundFx.playButtonClick();
+                this.triggerHapticFeedback([18, 28, 18]);
                 const reason = this.gameEngine.getIllegalCardReason?.(mySeat, card.id);
                 this.appendLog(`⚠️ Kural ihlali: ${reason || 'Bu kartı oynayamazsınız!'}`);
                 return;
               }
               this.selectedCardId = null;
+              this.triggerHapticFeedback(20);
               this.dispatchPlayCard(card.id);
             } else {
               soundFx.playButtonClick();
@@ -808,6 +1196,7 @@ class AppManager {
             }
           } else {
             soundFx.playButtonClick();
+            this.triggerHapticFeedback(10);
             this.selectedCardId = card.id;
             this.renderMobileHandDock();
           }
@@ -904,6 +1293,7 @@ class AppManager {
   init() {
     this.scene = new VRCardScene(this.dom.container);
     this.scene.onCardSelectedCallback = this.handleUserCardSelected.bind(this);
+    this.scene.onPartnerCardSelectedCallback = this.handlePartnerCardSelected.bind(this);
     this.scene.onCardReorderCallback = this.handleUserCardReorder.bind(this);
     this.scene.onTileSelectedCallback = this.handleUserTileSelected.bind(this);
     this.scene.onTileDropToSlotCallback = this.handleTileDropToSlot.bind(this);
@@ -1346,6 +1736,23 @@ class AppManager {
       soundFx.playButtonClick();
       this.sortBatakCards();
     });
+    this.dom.btnTogglePartnerHand?.addEventListener('click', () => {
+      soundFx.playButtonClick();
+      this.togglePartnerHand();
+    });
+    this.dom.btnTogglePartnerAuto?.addEventListener('click', () => {
+      soundFx.playButtonClick();
+      this.togglePartnerAutoControl();
+    });
+    this.dom.btnPartnerDrawerAuto?.addEventListener('click', () => {
+      soundFx.playButtonClick();
+      this.togglePartnerAutoControl();
+    });
+    this.dom.btnClosePartnerDrawer?.addEventListener('click', () => {
+      soundFx.playButtonClick();
+      this.partnerHandVisible = false;
+      this.renderPartnerHandDrawer();
+    });
 
     // Game Over Actions
     this.dom.btnGameOverRestart?.addEventListener('click', () => {
@@ -1389,6 +1796,7 @@ class AppManager {
     attachWelcomeCard(this.dom.wcardOkey101, 'OKEY101');
     attachWelcomeCard(this.dom.wcardOkey, 'OKEY');
     attachWelcomeCard(this.dom.wcardBatak, 'BATAK');
+    attachWelcomeCard(this.dom.wcardEsliBatak, 'ESLI_BATAK');
     attachWelcomeCard(this.dom.wcardPisti, 'PISTI');
 
     this.dom.welcomeBtnSolo?.addEventListener('click', () => {
@@ -1479,13 +1887,14 @@ class AppManager {
     const selectOption = (type, el) => {
       soundFx.playButtonClick();
       this.currentGameType = type;
-      [this.dom.optBatak, this.dom.optOkey101, this.dom.optOkey, this.dom.optPisti].forEach((b) =>
+      [this.dom.optBatak, this.dom.optEsliBatak, this.dom.optOkey101, this.dom.optOkey, this.dom.optPisti].forEach((b) =>
         b?.classList.remove('selected')
       );
-      el.classList.add('selected');
+      el?.classList.add('selected');
     };
 
     this.dom.optBatak.addEventListener('click', () => selectOption('BATAK', this.dom.optBatak));
+    this.dom.optEsliBatak?.addEventListener('click', () => selectOption('ESLI_BATAK', this.dom.optEsliBatak));
     this.dom.optOkey101.addEventListener('click', () => selectOption('OKEY101', this.dom.optOkey101));
     this.dom.optOkey.addEventListener('click', () => selectOption('OKEY', this.dom.optOkey));
     this.dom.optPisti.addEventListener('click', () => selectOption('PISTI', this.dom.optPisti));
@@ -1629,15 +2038,26 @@ class AppManager {
         document.querySelectorAll('.mp-choice-btn').forEach((b) => b.classList.remove('selected'));
         btn.classList.add('selected');
         this.selectedCreateGame = btn.dataset.game;
+        if (this.selectedCreateGame !== 'PISTI') {
+          this.selectedCreateCount = 4;
+          document.querySelectorAll('.mp-count-btn').forEach((b) => {
+            b.classList.toggle('selected', parseInt(b.dataset.count, 10) === 4);
+          });
+        }
       });
     });
 
     document.querySelectorAll('.mp-count-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
         soundFx.playButtonClick();
+        const cnt = parseInt(btn.dataset.count, 10);
+        if (this.selectedCreateGame !== 'PISTI' && cnt !== 4) {
+          this.appendLog('ℹ️ Batak, Eşli Batak ve Okey oyunları 4 kişilik oynanır.');
+          return;
+        }
         document.querySelectorAll('.mp-count-btn').forEach((b) => b.classList.remove('selected'));
         btn.classList.add('selected');
-        this.selectedCreateCount = parseInt(btn.dataset.count, 10);
+        this.selectedCreateCount = cnt;
       });
     });
 
@@ -1852,7 +2272,7 @@ class AppManager {
       return;
     }
 
-    const gameNames = { BATAK: '♠️ Batak', OKEY101: '💯 101', OKEY: '🀄 Okey', PISTI: '🃏 Pişti' };
+    const gameNames = { BATAK: '♠️ Batak', ESLI_BATAK: '🤝 Eşli Batak', OKEY101: '💯 101', OKEY: '🀄 Okey', PISTI: '🃏 Pişti' };
     this.dom.mpPublicRoomsList.innerHTML = '';
     rooms.forEach((r) => {
       const row = document.createElement('div');
@@ -1975,9 +2395,22 @@ class AppManager {
       case 'BATAK_TRUMP':
         this.gameEngine.setTrump?.(seat, payload.suit);
         break;
-      case 'PLAY_CARD':
-        this.gameEngine.playCard?.(seat, payload.cardId);
+      case 'BATAK_PARTNER_CONTROL':
+        if (this.gameEngine.isPairedMode?.() && this.gameEngine.highestBidderIndex === seat) {
+          this.gameEngine.setDeclarerControlsPartner?.(Boolean(payload.enabled));
+          this.syncHostStateToGuests({ type: 'partner_control_changed' });
+          this.refreshCurrentGameViews();
+        }
         break;
+      case 'PLAY_CARD': {
+        const targetSeat =
+          payload.targetSeat !== undefined &&
+          this.gameEngine.isPartnerControlledBySeat?.(seat, Number(payload.targetSeat))
+            ? Number(payload.targetSeat)
+            : seat;
+        this.gameEngine.playCard?.(targetSeat, payload.cardId);
+        break;
+      }
       case 'DRAW_STACK':
         this.gameEngine.drawFromStack?.(seat);
         break;
@@ -2024,11 +2457,14 @@ class AppManager {
     this.currentGameType = gameType;
     this.scene.setGameModeView(gameType);
 
-    if (gameType === 'BATAK') {
-      this.dom.hudGameName.textContent = 'İhaleli Batak (Çok Oyunculu)';
+    if (this.isBatakGame(gameType)) {
+      const isPaired = gameType === 'ESLI_BATAK';
+      this.dom.hudGameName.textContent = isPaired
+        ? 'Eşli Batak (Çok Oyunculu)'
+        : 'İhaleli Batak (Çok Oyunculu)';
       this.dom.trumpContainer.style.display = 'flex';
       this.dom.trumpInfoLabel.textContent = 'Koz';
-      this.gameEngine = new BatakGameEngine('IHALELI', 10);
+      this.gameEngine = new BatakGameEngine(isPaired ? 'ESLI' : 'IHALELI', 10);
       if (this.dom.scoreboardPanel && window.innerWidth > 960) {
         this.dom.scoreboardPanel.classList.remove('hidden');
       }
@@ -2080,7 +2516,7 @@ class AppManager {
           }
         }
       }
-    } else if (this.currentGameType === 'BATAK') {
+    } else if (this.isBatakGame()) {
       const myPlayer = this.getMyPlayer();
       if (myPlayer && Array.isArray(myPlayer.hand)) {
         if (evt?.type === 'deal_complete') {
@@ -2141,7 +2577,7 @@ class AppManager {
           this._pistiCaptureHoldUntil = 0;
           this._pistiCaptureHoldCards = null;
         }
-      } else if (this.currentGameType === 'BATAK') {
+      } else if (this.isBatakGame()) {
         this._batakTrickSweepUntil = 0;
       }
     } else if (evt?.type === 'tile_discarded' && evt.tile) {
@@ -2187,7 +2623,7 @@ class AppManager {
           this.refreshCurrentGameViews();
         });
       }, 550);
-    } else if (evt?.type === 'trick_completed' && this.currentGameType === 'BATAK') {
+    } else if (evt?.type === 'trick_completed' && this.isBatakGame()) {
       const vWinner = this.toVisualSeat(evt.winnerIndex, 4);
       this._batakTrickSweepUntil = performance.now() + 1050;
       setTimeout(() => {
@@ -2206,7 +2642,7 @@ class AppManager {
       this.triggerVictoryCelebration(1.0);
       this.showGameOverModal({
         winnerName: evt.winner.name,
-        details: `${this.currentGameType} karşılaşması tamamlandı! Şampiyon: ${evt.winner.name}`,
+        details: `${this.isEsliBatak() ? 'Eşli Batak' : this.currentGameType} karşılaşması tamamlandı! Şampiyon: ${evt.winner.name}`,
         gameType: this.currentGameType,
       });
     }
@@ -2214,12 +2650,50 @@ class AppManager {
     this.refreshCurrentGameViews();
   }
 
+  renderBatakOpponentHandsAndMarkers() {
+    if (!this.scene || !this.gameEngine || !this.isBatakGame()) return;
+    const isPaired = this.isEsliBatak();
+    const mySeat = this.getMySeat();
+    const partnerEngineSeat = this.getPartnerEngineSeat();
+    const partnerVisualSeat = isPaired ? this.toVisualSeat(partnerEngineSeat, 4) : -1;
+    const canControlPartner = this.canControlPartnerNow();
+    const exposedVisualSeats = new Set();
+
+    if (isPaired && this.gameEngine.exposedPartnerSeat >= 0) {
+      const ev = this.toVisualSeat(this.gameEngine.exposedPartnerSeat, 4);
+      if (ev >= 1 && ev <= 3) exposedVisualSeats.add(ev);
+    }
+    const showPartnerFaceUp = Boolean(
+      isPaired && (this.partnerHandVisible || canControlPartner || exposedVisualSeats.has(partnerVisualSeat))
+    );
+    const playablePartnerIds = canControlPartner
+      ? new Set((this.gameEngine.getLegalCards(partnerEngineSeat) || []).map((c) => c.id))
+      : null;
+
+    this.scene.renderOpponentHands(this.toVisualArray(this.gameEngine.players), {
+      exposedVisualSeats,
+      partnerVisualSeat,
+      showPartnerFaceUp,
+      controllablePartnerSeat: canControlPartner ? partnerVisualSeat : -1,
+      playablePartnerCardIds: playablePartnerIds,
+    });
+
+    const visualPlayers = this.toVisualArray(this.gameEngine.players);
+    this.scene.renderBatakTableMarkers?.({
+      trumpSuit: this.gameEngine.trumpSuit || 'S',
+      highestBid: this.gameEngine.highestBid || 0,
+      isPaired,
+      tricksByVisualSeat: visualPlayers.map((p) => p?.tricksTaken || 0),
+    });
+    this.renderPartnerHandDrawer();
+  }
+
   refreshCurrentGameViews() {
     if (!this.gameEngine) return;
     const mySeat = this.getMySeat();
     const myPlayer = this.getMyPlayer();
 
-    if (this.currentGameType === 'BATAK') {
+    if (this.isBatakGame()) {
       const suit = SUITS[this.gameEngine.trumpSuit] || SUITS.S;
       this.dom.hudTrump.innerHTML = `<span style="color:${suit.isRed ? '#ef4444' : '#60a5fa'}">${suit.symbol} ${suit.name}</span>`;
       const isMyTurn =
@@ -2227,9 +2701,12 @@ class AppManager {
         this.gameEngine.currentTurn === mySeat &&
         (this.gameEngine.currentTrick?.length || 0) < 4;
       const legalIds = isMyTurn ? this.gameEngine.getLegalCards(mySeat).map((c) => c.id) : null;
-      const recId = this.hasAIAccess() && this.aiEnabled ? this.currentAdvice?.recommendedCard?.id || null : null;
+      const recId =
+        this.hasAIAccess() && this.aiEnabled && !this.canControlPartnerNow()
+          ? this.currentAdvice?.recommendedCard?.id || null
+          : null;
       this.scene.renderPlayerHand(myPlayer?.hand || [], legalIds, recId);
-      this.scene.renderOpponentHands(this.toVisualArray(this.gameEngine.players));
+      this.renderBatakOpponentHandsAndMarkers();
       const visualTrick = (this.gameEngine.currentTrick || []).map((tc) => ({
         ...tc,
         playerIndex: this.toVisualSeat(tc.playerIndex, 4),
@@ -2241,14 +2718,17 @@ class AppManager {
       }
       this.updateBatakHUD();
 
+      const isMob = this.isMobileHandMode();
       if (this.gameEngine.gameState === 'BIDDING' && this.gameEngine.bidTurn === mySeat) {
-        this.showBatakBiddingUI(this.gameEngine.highestBid);
+        if (!isMob) this.showBatakBiddingUI(this.gameEngine.highestBid);
+        else this.hideActionPanel();
         this.scene.showBiddingButtonsInVR(this.gameEngine.highestBid, (bid) => {
           this.dispatchBatakBid(bid);
           this.hideActionPanel();
         });
       } else if (this.gameEngine.gameState === 'CHOOSE_TRUMP' && this.gameEngine.highestBidderIndex === mySeat) {
-        this.showTrumpSelectionUI();
+        if (!isMob) this.showTrumpSelectionUI();
+        else this.hideActionPanel();
         this.scene.showTrumpSelectionButtonsInVR((s) => {
           this.dispatchBatakTrump(s);
           this.hideActionPanel();
@@ -2467,7 +2947,7 @@ class AppManager {
   showLobbyModal() {
     this.dom.lobbyModal.classList.remove('hidden');
     this.dom.lobbyCodeDisplay.textContent = networkManager.roomCode;
-    const gameTitles = { BATAK: 'İhaleli Batak', OKEY101: '101 Okey', OKEY: 'Klasik Okey', PISTI: 'Pişti' };
+    const gameTitles = { BATAK: 'İhaleli Batak', ESLI_BATAK: 'Eşli Batak (2v2)', OKEY101: '101 Okey', OKEY: 'Klasik Okey', PISTI: 'Pişti' };
     this.dom.lobbyGameTag.textContent = `${gameTitles[networkManager.gameType] || networkManager.gameType} • ${networkManager.maxPlayers} Kişilik`;
 
     if (this.dom.btnLobbyStartGame) {
@@ -2482,10 +2962,16 @@ class AppManager {
 
     const max = networkManager.maxPlayers || 4;
     const players = networkManager.roomPlayers || [];
+    const isPairedLobby = networkManager.gameType === 'ESLI_BATAK';
 
     for (let s = 0; s < max; s++) {
       const p = players.find((player) => (player.seatIndex ?? player.seat) === s);
       const slot = document.createElement('div');
+      const teamBadge = isPairedLobby
+        ? s % 2 === 0
+          ? '<span class="mp-team-badge team-a">🤝 Takım A (Eşler)</span>'
+          : '<span class="mp-team-badge team-b">⚔️ Takım B (Eşler)</span>'
+        : '';
 
       if (p) {
         const avObj = this.getAvatarObj(p.avatarId);
@@ -2498,6 +2984,7 @@ class AppManager {
           <div class="slot-details">
             <span class="slot-name">${escapeHtml(p.name)} ${p.isHost ? '⭐ (Kurucu)' : ''}</span>
             <span class="slot-status">✓ Hazır (${escapeHtml(avObj.name)})</span>
+            ${teamBadge}
           </div>
         `;
         if (networkManager.isHost && !p.isHost && p.clientId) {
@@ -2520,6 +3007,7 @@ class AppManager {
           <div class="slot-details">
             <span class="slot-name">Koltuk ${s + 1} (Boş)</span>
             <span class="slot-status slot-bot-tag">Otomatik Bot Eklenecek</span>
+            ${teamBadge}
           </div>
         `;
       }
@@ -2533,6 +3021,7 @@ class AppManager {
       OKEY101: this.dom.wcardOkey101,
       OKEY: this.dom.wcardOkey,
       BATAK: this.dom.wcardBatak,
+      ESLI_BATAK: this.dom.wcardEsliBatak,
       PISTI: this.dom.wcardPisti,
     };
     Object.values(cardMap).forEach((el) => el?.classList.remove('selected'));
@@ -2540,6 +3029,7 @@ class AppManager {
 
     const menuMap = {
       BATAK: this.dom.optBatak,
+      ESLI_BATAK: this.dom.optEsliBatak,
       OKEY101: this.dom.optOkey101,
       OKEY: this.dom.optOkey,
       PISTI: this.dom.optPisti,
@@ -2643,7 +3133,8 @@ class AppManager {
   startActiveGameMode() {
     this.hideWelcomeScreen();
     this.hideGameOverModal();
-    if (this.currentGameType === 'BATAK') this.startBatakGame();
+    if (this.currentGameType === 'ESLI_BATAK') this.startEsliBatakGame();
+    else if (this.currentGameType === 'BATAK') this.startBatakGame('IHALELI');
     else if (this.currentGameType === 'OKEY101') this.startOkey101Game();
     else if (this.currentGameType === 'OKEY') this.startOkeyGame();
     else this.startPistiGame();
@@ -2724,12 +3215,15 @@ class AppManager {
     this.hideActionPanel();
     if (this.scene) this.scene.resetSceneObjects();
     this.setSelectedTile(-1);
+    this.partnerHandVisible = false;
+    this.selectedPartnerCardId = null;
     this.lastRenderedPlaySeq = -1;
     this._lastMobileStageKey = '';
     this._pistiCaptureHoldUntil = 0;
     this._pistiCaptureHoldCards = null;
     this._batakTrickSweepUntil = 0;
     this.clearPlayedFeed();
+    this.renderPartnerHandDrawer();
     this.renderMobilePlayedStage();
   }
 
@@ -2757,9 +3251,12 @@ class AppManager {
     const stage = this.dom.mobilePlayedStage;
     if (!stage) return;
 
-    const isCardGame = this.currentGameType === 'BATAK' || this.currentGameType === 'PISTI';
+    const isBatak = this.isBatakGame();
+    const isPaired = this.isEsliBatak();
+    const isCardGame = isBatak || this.currentGameType === 'PISTI';
     const gs = this.gameEngine?.gameState;
-    const hideForBatakPhase = this.currentGameType === 'BATAK' && (gs === 'BIDDING' || gs === 'CHOOSE_TRUMP');
+    const hideForBatakPhase = isBatak && (gs === 'BIDDING' || gs === 'CHOOSE_TRUMP');
+    stage.classList.toggle('card-felt-mode', isCardGame);
     if (!this.isMobileHandMode() || !this.gameEngine || this.welcomeVisible || !isCardGame || hideForBatakPhase) {
       stage.style.display = 'none';
       this._lastMobileStageKey = '';
@@ -2767,20 +3264,21 @@ class AppManager {
     }
 
     const players = this.gameEngine.players || [];
-    const total = players.length || (this.currentGameType === 'BATAK' ? 4 : 2);
+    const total = players.length || (isBatak ? 4 : 2);
     const mySeat = this.getMySeat();
+    const partnerSeat = isPaired ? this.getPartnerEngineSeat() : -1;
     const playSeq = this.gameEngine.playSeq || 0;
     const lastPlay = this.gameEngine.lastPlay || null;
     const isNewPlay = Boolean(lastPlay && lastPlay.seq !== this.lastRenderedPlaySeq);
 
     const playerCountsKey = players
-      .map((p) => (this.currentGameType === 'BATAK' ? p.tricksTaken || 0 : p.captured?.length || 0))
+      .map((p) => (isBatak ? p.tricksTaken || 0 : p.captured?.length || 0))
       .join(',');
-    const trickLen = this.currentGameType === 'BATAK' ? this.gameEngine.currentTrick?.length || 0 : 0;
+    const trickLen = isBatak ? this.gameEngine.currentTrick?.length || 0 : 0;
     const tableLen = this.currentGameType === 'PISTI' ? this.gameEngine.tableCards?.length || 0 : 0;
     const lastDoneSeq = this.gameEngine.lastCompletedTrick?.seq ?? '';
     const deckLen = this.currentGameType === 'PISTI' ? this.gameEngine.deck?.length || 0 : 0;
-    const stageKey = `${this.currentGameType}|${gs}|${playSeq}|${this.gameEngine.currentTurn}|${trickLen}|${tableLen}|${lastDoneSeq}|${this.gameEngine.trumpSuit || ''}|${deckLen}|${this.mobileStageCollapsed ? 1 : 0}|${playerCountsKey}`;
+    const stageKey = `${this.currentGameType}|${gs}|${playSeq}|${this.gameEngine.currentTurn}|${trickLen}|${tableLen}|${lastDoneSeq}|${this.gameEngine.trumpSuit || ''}|${deckLen}|${this.mobileStageCollapsed ? 1 : 0}|${this.partnerHandVisible ? 1 : 0}|${playerCountsKey}`;
 
     stage.style.display = 'flex';
     if (stageKey === this._lastMobileStageKey) return;
@@ -2806,7 +3304,7 @@ class AppManager {
 
     const toggleLabel = this.mobileStageCollapsed ? '▴ Göster' : '▾ Gizle';
 
-    if (this.currentGameType === 'BATAK') {
+    if (isBatak) {
       const currentTrick = Array.isArray(this.gameEngine.currentTrick) ? this.gameEngine.currentTrick : [];
       const completed = currentTrick.length === 0 ? this.gameEngine.lastCompletedTrick : null;
       const shownTrick = currentTrick.length > 0 ? currentTrick : completed?.trick || [];
@@ -2843,6 +3341,19 @@ class AppManager {
       const leadMeta = leadSuitObj
         ? `<span class="m-stage-meta-pill ${leadSuitObj.isRed ? 'red' : 'slate'}">Yer: ${leadSuitObj.symbol} ${escapeHtml(leadSuitObj.name)}</span>`
         : '';
+      let teamMeta = '';
+      if (isPaired) {
+        const myTeam = this.gameEngine.getTeamIndex?.(mySeat) ?? (mySeat % 2);
+        const oppTeam = 1 - myTeam;
+        const ourTricks = this.gameEngine.getTeamTricks?.(myTeam) || 0;
+        const oppTricks = this.gameEngine.getTeamTricks?.(oppTeam) || 0;
+        const bidTxt =
+          this.gameEngine.highestBidderIndex >= 0 &&
+          this.gameEngine.getTeamIndex?.(this.gameEngine.highestBidderIndex) === myTeam
+            ? `/${this.gameEngine.highestBid}`
+            : '';
+        teamMeta = `<span class="m-stage-meta-pill slate">🤝 Biz: ${ourTricks}${bidTxt} • ⚔️ ${oppTricks}</span>`;
+      }
 
       const playBySeat = new Map();
       shownTrick.forEach((tc, idx) => {
@@ -2859,6 +3370,7 @@ class AppManager {
           const pName = cleanName(engineSeat, player?.name);
           const play = playBySeat.get(engineSeat);
           const isTurnNow = !isCompletedView && gs === 'PLAYING' && this.gameEngine.currentTurn === engineSeat;
+          const isPartnerSlot = isPaired && engineSeat === partnerSeat;
 
           let bodyHtml = '';
           if (play) {
@@ -2909,11 +3421,11 @@ class AppManager {
           }
 
           return `
-            <div class="m-stage-slot${isTurnNow ? ' turn-seat' : ''}">
+            <div class="m-stage-slot${isTurnNow ? ' turn-seat' : ''}${isPartnerSlot ? ' partner-slot' : ''}">
               <div class="m-slot-head">
                 ${seatAvatarHtml(engineSeat, seatMeta.dotCls)}
                 <span class="m-slot-name" title="${escapeHtml(pName)}">${escapeHtml(pName)}</span>
-                <span class="m-slot-pos">${seatMeta.vSeat === 0 ? '' : seatMeta.posLabel}</span>
+                ${isPartnerSlot ? '<span class="m-slot-team-badge">EŞ</span>' : `<span class="m-slot-pos">${seatMeta.vSeat === 0 ? '' : seatMeta.posLabel}</span>`}
               </div>
               ${bodyHtml}
             </div>
@@ -2925,7 +3437,7 @@ class AppManager {
         <div class="m-stage-header">
           <div class="m-stage-headline">${headlineHtml}</div>
           <div class="m-stage-meta">
-            ${trumpMeta}${leadMeta}
+            ${trumpMeta}${leadMeta}${teamMeta}
             <button type="button" class="m-stage-toggle" data-stage-toggle="1">${toggleLabel}</button>
           </div>
         </div>
@@ -3127,7 +3639,7 @@ class AppManager {
   recordPlayedMove(playerIndex, item, kind = 'card', overrideName = null) {
     if (!item) return;
     if (!Array.isArray(this.playedFeed)) this.playedFeed = [];
-    if (this.currentGameType === 'BATAK' && this.playedFeed.length >= 4) {
+    if (this.isBatakGame() && this.playedFeed.length >= 4) {
       this.playedFeed = [];
     }
     const isMe = !overrideName && playerIndex === this.getMySeat();
@@ -3160,7 +3672,7 @@ class AppManager {
     const summary = items.map((m) => `${m.name}: ${m.label}`).join('  •  ');
     if (this.scene?.setPlayedSummary) this.scene.setPlayedSummary(summary);
     if (!feed) return;
-    if (this.isMobileHandMode() && (this.currentGameType === 'BATAK' || this.currentGameType === 'PISTI')) {
+    if (this.isMobileHandMode() && (this.isBatakGame() || this.currentGameType === 'PISTI')) {
       feed.style.display = 'none';
       return;
     }
@@ -3585,6 +4097,9 @@ class AppManager {
   updateAIAdvisor() {
     const mySeat = this.getMySeat();
     const myPlayer = this.getMyPlayer();
+    const isBatak = this.isBatakGame();
+    const partnerControlActive = this.canControlPartnerNow();
+    const advisedSeat = partnerControlActive ? this.getPartnerEngineSeat() : mySeat;
 
     if (!this.hasAIAccess() || !this.aiEnabled || !this.gameEngine) {
       this.currentAdvice = null;
@@ -3592,7 +4107,7 @@ class AppManager {
       if (this.scene && myPlayer) {
         if (this.currentGameType === 'OKEY' || this.currentGameType === 'OKEY101') {
           this.renderMyOkeyIstaka(-1, this.canAutoSort());
-        } else if (this.currentGameType === 'BATAK') {
+        } else if (isBatak) {
           const isMyTurn = this.gameEngine.currentTurn === mySeat;
           const playableCards =
             isMyTurn && this.gameEngine.gameState === 'PLAYING'
@@ -3614,8 +4129,8 @@ class AppManager {
       advice = aiAdvisor.getOkeyAdvice(this.gameEngine, this.currentGameType === 'OKEY101', mySeat);
     } else if (this.currentGameType === 'PISTI') {
       advice = aiAdvisor.getPistiAdvice(this.gameEngine, mySeat);
-    } else if (this.currentGameType === 'BATAK') {
-      advice = aiAdvisor.getBatakAdvice(this.gameEngine, mySeat);
+    } else if (isBatak) {
+      advice = aiAdvisor.getBatakAdvice(this.gameEngine, advisedSeat);
     }
 
     this.currentAdvice = advice;
@@ -3642,7 +4157,8 @@ class AppManager {
           html += `<div style="color:#fde047;"><strong>💡 Tavsiye Atış:</strong> ${advice.bestDiscard.reason}</div>`;
         }
       } else {
-        html = `<div>${advice.reason}</div>`;
+        const prefix = partnerControlActive ? '<strong>🤝 Eş Eli Tavsiyesi:</strong> ' : '';
+        html = `<div>${prefix}${advice.reason}</div>`;
       }
       this.dom.aiCoachContent.innerHTML = html;
     }
@@ -3653,13 +4169,17 @@ class AppManager {
         this.renderMyOkeyIstaka(recIdx, this.canAutoSort());
       } else if (this.currentGameType === 'PISTI') {
         this.scene.renderPlayerHand(myPlayer.hand, null, advice.recommendedCard?.id || null);
-      } else if (this.currentGameType === 'BATAK') {
+      } else if (isBatak) {
         const isMyTurn = this.gameEngine.currentTurn === mySeat;
         const playableCards =
           isMyTurn && this.gameEngine.gameState === 'PLAYING'
             ? this.gameEngine.getLegalCards(mySeat).map((c) => c.id)
             : null;
-        this.scene.renderPlayerHand(myPlayer.hand, playableCards, advice.recommendedCard?.id || null);
+        this.scene.renderPlayerHand(
+          myPlayer.hand,
+          playableCards,
+          partnerControlActive ? null : advice.recommendedCard?.id || null
+        );
       }
     }
     this.renderMobileHandDock();
@@ -3684,12 +4204,14 @@ class AppManager {
       if (this.gameEngine.currentTurn === mySeat && this.currentAdvice.recommendedCard) {
         this.dispatchPlayCard(this.currentAdvice.recommendedCard.id);
       }
-    } else if (this.currentGameType === 'BATAK') {
+    } else if (this.isBatakGame()) {
       if (this.gameEngine.gameState === 'BIDDING' && this.gameEngine.bidTurn === mySeat) {
         this.dispatchBatakBid(this.currentAdvice.recommendedBid || 0);
         this.hideActionPanel();
-      } else if (this.gameEngine.gameState === 'PLAYING' && this.gameEngine.currentTurn === mySeat) {
-        if (this.currentAdvice.recommendedCard) {
+      } else if (this.gameEngine.gameState === 'PLAYING') {
+        if (this.canControlPartnerNow() && this.currentAdvice.recommendedCard) {
+          this.dispatchPlayCardForSeat(this.getPartnerEngineSeat(), this.currentAdvice.recommendedCard.id);
+        } else if (this.gameEngine.currentTurn === mySeat && this.currentAdvice.recommendedCard) {
           this.dispatchPlayCard(this.currentAdvice.recommendedCard.id);
         }
       }
@@ -4644,22 +5166,29 @@ class AppManager {
     this.renderScoreboard();
   }
 
-  // --- BATAK ---
-  startBatakGame() {
+  // --- BATAK (İHALELİ & EŞLİ) ---
+  startEsliBatakGame() {
+    this.startBatakGame('ESLI');
+  }
+
+  startBatakGame(batakMode = 'IHALELI') {
     this.resetActiveEngine();
-    this.currentGameType = 'BATAK';
-    this.dom.hudGameName.textContent = 'İhaleli Batak (1/10)';
+    const isPaired = batakMode === 'ESLI';
+    this.currentGameType = isPaired ? 'ESLI_BATAK' : 'BATAK';
+    this.partnerHandVisible = false;
+    this.selectedPartnerCardId = null;
+    this.dom.hudGameName.textContent = isPaired ? 'Eşli Batak (1/10)' : 'İhaleli Batak (1/10)';
     this.dom.trumpContainer.style.display = 'flex';
     this.dom.trumpInfoLabel.textContent = 'Koz';
-    this.updateGameControls('BATAK');
+    this.updateGameControls(this.currentGameType);
 
-    this.scene.setGameModeView('BATAK');
+    this.scene.setGameModeView(this.currentGameType);
     soundFx.playCardShuffle();
 
     const seatedPlayers = this.getActiveSeatedPlayers(4);
     this.scene.updateTableAvatars(this.toVisualArray(seatedPlayers));
 
-    this.gameEngine = new BatakGameEngine('IHALELI', 10);
+    this.gameEngine = new BatakGameEngine(batakMode, 10);
     this.gameEngine.initPlayers(seatedPlayers);
     this.gameEngine.onEvent((event, data) => this.handleBatakEvent(event, data));
     this.gameEngine.startNewMatch();
@@ -4680,6 +5209,8 @@ class AppManager {
     if (event === 'log') {
       this.appendLog(data.message);
     } else if (event === 'deal_complete') {
+      this.partnerHandVisible = false;
+      this.selectedPartnerCardId = null;
       this.clearPlayedFeed();
       this.updateBatakHUD('Kartlar Dağıtıldı');
       if (this.canAutoSort()) {
@@ -4690,7 +5221,7 @@ class AppManager {
         const playableCards = isMyTurn ? this.gameEngine.getLegalCards(mySeat).map((c) => c.id) : null;
         this.scene.renderPlayerHand(myPlayer?.hand || [], playableCards, null);
       }
-      this.scene.renderOpponentHands(this.toVisualArray(this.gameEngine.players));
+      this.renderBatakOpponentHandsAndMarkers();
       soundFx.playCardDeal();
       this.updateAIAdvisor();
       this.syncHostStateToGuests({ type: 'deal_complete' });
@@ -4700,7 +5231,8 @@ class AppManager {
       this.updateBatakHUD(`İhale Sırası: ${bidderName}`);
 
       if (isMyTurn) {
-        this.showBatakBiddingUI(data.highestBid);
+        if (!this.isMobileHandMode()) this.showBatakBiddingUI(data.highestBid);
+        else this.hideActionPanel();
         this.scene.showBiddingButtonsInVR(data.highestBid, (bid) => {
           this.dispatchBatakBid(bid);
           this.hideActionPanel();
@@ -4709,38 +5241,62 @@ class AppManager {
         this.hideActionPanel();
         this.scene.clearVRButtons();
       }
+      this.renderMobileHandDock();
       this.updateAIAdvisor();
       this.syncHostStateToGuests({ type: event, bidTurn: data.bidTurn });
     } else if (event === 'choose_trump_phase') {
       if (data.playerIndex === mySeat) {
         this.updateBatakHUD('İhaleyi Aldınız! Lütfen Koz Seçin.');
-        this.showTrumpSelectionUI();
+        if (!this.isMobileHandMode()) this.showTrumpSelectionUI();
+        else this.hideActionPanel();
         this.scene.showTrumpSelectionButtonsInVR((suit) => {
           this.dispatchBatakTrump(suit);
           this.hideActionPanel();
         });
       } else {
+        this.hideActionPanel();
         this.updateBatakHUD(`${this.gameEngine.players[data.playerIndex]?.name} Koz Seçiyor...`);
       }
+      this.renderMobileHandDock();
       this.updateAIAdvisor();
       this.syncHostStateToGuests({ type: 'choose_trump_phase', playerIndex: data.playerIndex });
     } else if (event === 'trump_chosen') {
       const suit = SUITS[data.trumpSuit];
       this.dom.hudTrump.innerHTML = `<span style="color:${suit.isRed ? '#ef4444' : '#60a5fa'}">${suit.symbol} ${suit.name}</span>`;
       soundFx.playTrumpFanfare();
+      this.renderBatakOpponentHandsAndMarkers();
+      this.renderMobileHandDock();
       this.updateAIAdvisor();
       this.syncHostStateToGuests({ type: 'trump_chosen', trumpSuit: data.trumpSuit });
     } else if (event === 'playing_started' || event === 'turn_changed') {
+      if (event === 'playing_started' && this.isEsliBatak() && this.gameEngine.highestBidderIndex === mySeat) {
+        this.partnerHandVisible = true;
+      }
+      const partnerControlActive = this.canControlPartnerNow();
+      if (partnerControlActive) {
+        this.partnerHandVisible = true;
+      }
       const isMyTurn = data.currentTurn === mySeat;
       const turnPlayer = this.gameEngine.players[data.currentTurn];
-      this.updateBatakHUD(isMyTurn ? '🌟 SIRA SİZDE! Kart seçin veya yukarı sürükleyin.' : `${turnPlayer?.name} oynuyor...`);
+      const statusMsg = partnerControlActive
+        ? '🤝 SIRA EŞİNİZDE! Eşin elinden bir kart seçin.'
+        : isMyTurn
+          ? '🌟 SIRA SİZDE! Kart seçin veya yukarı sürükleyin.'
+          : `${turnPlayer?.name} oynuyor...`;
+      this.updateBatakHUD(statusMsg);
+      this.renderBatakOpponentHandsAndMarkers();
       this.renderMobilePlayedStage();
+      this.renderMobileHandDock();
       this.updateAIAdvisor();
       this.syncHostStateToGuests({ type: event, currentTurn: data.currentTurn });
+    } else if (event === 'partner_control_changed') {
+      this.refreshCurrentGameViews();
+      this.syncHostStateToGuests({ type: 'partner_control_changed' });
     } else if (event === 'card_played') {
       this._batakTrickSweepUntil = 0;
       this.recordPlayedMove(data.playerIndex, data.card, 'card');
-      this.scene.renderOpponentHands(this.toVisualArray(this.gameEngine.players));
+      if (data.isTrump) this.triggerHapticFeedback(20);
+      this.renderBatakOpponentHandsAndMarkers();
       this.updateBatakHUD();
       this.renderMobilePlayedStage();
       const vSeat = this.toVisualSeat(data.playerIndex, 4);
@@ -4766,12 +5322,17 @@ class AppManager {
     } else if (event === 'trick_completed') {
       const winner = this.gameEngine.players[data.winnerIndex];
       const vWinner = this.toVisualSeat(data.winnerIndex, 4);
+      const isTeamWin =
+        data.winnerIndex === mySeat ||
+        (this.isEsliBatak() && data.winnerIndex === this.getPartnerEngineSeat());
+      if (isTeamWin) this.triggerHapticFeedback([15, 25, 18]);
       this._batakTrickSweepUntil = performance.now() + 1050;
       this.updateBatakHUD(`Eli ${winner?.name} aldı!`);
       this.renderMobilePlayedStage();
       setTimeout(() => {
         this.scene.animateTrickCollection(vWinner, () => {
           this._batakTrickSweepUntil = 0;
+          this.renderBatakOpponentHandsAndMarkers();
           this.updateBatakHUD();
           this.updateAIAdvisor();
           this.renderMobilePlayedStage();
@@ -4790,12 +5351,15 @@ class AppManager {
       this.updateAIAdvisor();
       this.syncHostStateToGuests({ type: 'round_ended', round: data.round });
     } else if (event === 'match_winner') {
+      const isPaired = Boolean(data.isPaired || this.isEsliBatak());
       this.updateBatakHUD(`🏆 OYUN BİTTİ! Kazanan: ${data.winner.name}`);
       this.triggerVictoryCelebration();
       this.showGameOverModal({
         winnerName: data.winner.name,
-        details: `Batak İhale Karşılaşması Tamamlandı! Şampiyon: ${data.winner.name} (Puan: ${data.winner.totalScore ?? 0})`,
-        gameType: 'BATAK',
+        details: isPaired
+          ? `Eşli Batak Karşılaşması Tamamlandı! Şampiyon Takım: ${data.winner.name} (${data.winner.totalScore ?? 0} Puan)`
+          : `Batak İhale Karşılaşması Tamamlandı! Şampiyon: ${data.winner.name} (Puan: ${data.winner.totalScore ?? 0})`,
+        gameType: isPaired ? 'ESLI_BATAK' : 'BATAK',
       });
       this.syncHostStateToGuests({ type: 'match_winner', winner: data.winner });
     }
@@ -4854,6 +5418,7 @@ class AppManager {
   updateBatakHUD(customStatus = null) {
     const p = this.gameEngine.players;
     const mySeat = this.getMySeat();
+    const isPaired = this.isEsliBatak();
     const scores = p.map((player) => ({
       name: player.name,
       bid: player.bid,
@@ -4862,13 +5427,22 @@ class AppManager {
     }));
 
     const status =
-      customStatus || (this.gameEngine.currentTurn === mySeat ? 'Sıra Sizde!' : `${p[this.gameEngine.currentTurn]?.name} Oynuyor`);
+      customStatus ||
+      (this.canControlPartnerNow()
+        ? '🤝 SIRA EŞİNİZDE! Eşin elinden bir kart seçin.'
+        : this.gameEngine.currentTurn === mySeat
+          ? 'Sıra Sizde!'
+          : `${p[this.gameEngine.currentTurn]?.name} Oynuyor`);
     this.dom.hudStatus.textContent = status;
-    this.dom.hudGameName.textContent = `İhaleli Batak (${this.gameEngine.currentRound}/${this.gameEngine.totalRounds})`;
+    this.dom.hudGameName.textContent = isPaired
+      ? `Eşli Batak (${this.gameEngine.currentRound}/${this.gameEngine.totalRounds})`
+      : `İhaleli Batak (${this.gameEngine.currentRound}/${this.gameEngine.totalRounds})`;
 
     const advice = this.hasAIAccess() && this.aiEnabled ? this.currentAdvice : null;
     this.scene.updateHUD({
-      title: `İHALELİ BATAK (${this.gameEngine.currentRound}/${this.gameEngine.totalRounds}. Tur)`,
+      title: isPaired
+        ? `EŞLİ BATAK (${this.gameEngine.currentRound}/${this.gameEngine.totalRounds}. Tur)`
+        : `İHALELİ BATAK (${this.gameEngine.currentRound}/${this.gameEngine.totalRounds}. Tur)`,
       status,
       trump: this.gameEngine.trumpSuit,
       currentTurn: this.toVisualSeat(this.gameEngine.currentTurn, 4),
@@ -4882,46 +5456,58 @@ class AppManager {
   }
 
   showBatakRoundEndUI() {
-    if (!this.gameEngine || this.currentGameType !== 'BATAK') return;
+    if (!this.gameEngine || !this.isBatakGame()) return;
     const round = this.gameEngine.currentRound;
     const total = this.gameEngine.totalRounds;
-    const canStartNext = !this.isMultiplayerGuest() && round < total;
+    const isPaired = this.isEsliBatak();
+    const isOvertime =
+      isPaired && round >= total && this.gameEngine.teamScores?.[0] === this.gameEngine.teamScores?.[1];
+    const canStartNext = !this.isMultiplayerGuest() && (round < total || isOvertime);
 
-    this.dom.actionTitle.textContent = `${round}. Tur Tamamlandı (${round}/${total}) — Her Elin Skorları Güncellendi`;
-    this.dom.actionButtonsContainer.innerHTML = '';
+    if (!this.isMobileHandMode()) {
+      this.dom.actionTitle.textContent = isOvertime
+        ? `⚖️ Skorlar Eşit (${this.gameEngine.teamScores?.[0] ?? 0} - ${this.gameEngine.teamScores?.[1] ?? 0}) — Uzatma Eli Oynanacak!`
+        : isPaired
+          ? `${round}. Tur Tamamlandı (${round}/${total}) — Biz ${this.gameEngine.teamScores?.[0] ?? 0} : ${this.gameEngine.teamScores?.[1] ?? 0} Rakip`
+          : `${round}. Tur Tamamlandı (${round}/${total}) — Her Elin Skorları Güncellendi`;
+      this.dom.actionButtonsContainer.innerHTML = '';
 
-    if (canStartNext) {
-      const nextBtn = document.createElement('button');
-      nextBtn.className = 'action-chip';
-      nextBtn.style.background = '#059669';
-      nextBtn.textContent = `▶️ ${round + 1}. Tura Başla`;
-      nextBtn.onclick = () => {
-        this.hideActionPanel();
-        this.gameEngine?.startNewRound();
+      if (canStartNext) {
+        const nextBtn = document.createElement('button');
+        nextBtn.className = 'action-chip';
+        nextBtn.style.background = '#059669';
+        nextBtn.textContent = isOvertime ? '⚖️ Uzatma Eli' : `▶️ ${round + 1}. Tura Başla`;
+        nextBtn.onclick = () => {
+          this.hideActionPanel();
+          this.gameEngine?.startNewRound();
+        };
+        this.dom.actionButtonsContainer.appendChild(nextBtn);
+      }
+
+      const sbBtn = document.createElement('button');
+      sbBtn.className = 'action-chip';
+      sbBtn.textContent = '📋 Skor Tablosu';
+      sbBtn.onclick = () => {
+        this.dom.scoreboardPanel?.classList.remove('hidden');
+        this.renderScoreboard();
       };
-      this.dom.actionButtonsContainer.appendChild(nextBtn);
+      this.dom.actionButtonsContainer.appendChild(sbBtn);
+
+      const leaveBtn = document.createElement('button');
+      leaveBtn.className = 'action-chip pass';
+      leaveBtn.textContent = '🚪 Oyundan Ayrıl';
+      leaveBtn.onclick = () => this.leaveCurrentGame();
+      this.dom.actionButtonsContainer.appendChild(leaveBtn);
+
+      this.dom.actionPanel.classList.add('show');
+    } else {
+      this.hideActionPanel();
+      this.renderMobileHandDock();
     }
-
-    const sbBtn = document.createElement('button');
-    sbBtn.className = 'action-chip';
-    sbBtn.textContent = '📋 Skor Tablosu';
-    sbBtn.onclick = () => {
-      this.dom.scoreboardPanel?.classList.remove('hidden');
-      this.renderScoreboard();
-    };
-    this.dom.actionButtonsContainer.appendChild(sbBtn);
-
-    const leaveBtn = document.createElement('button');
-    leaveBtn.className = 'action-chip pass';
-    leaveBtn.textContent = '🚪 Oyundan Ayrıl';
-    leaveBtn.onclick = () => this.leaveCurrentGame();
-    this.dom.actionButtonsContainer.appendChild(leaveBtn);
-
-    this.dom.actionPanel.classList.add('show');
 
     this.scene.showBatakRoundEndButtonsInVR(
       round + 1,
-      total,
+      isOvertime ? round + 1 : total,
       canStartNext,
       () => {
         this.hideActionPanel();
@@ -5018,7 +5604,70 @@ class AppManager {
       return clean.length > 8 ? clean.slice(0, 7) + '…' : clean;
     };
 
-    if (this.currentGameType === 'BATAK') {
+    if (this.isBatakGame()) {
+      const isPaired = this.isEsliBatak();
+      if (isPaired) {
+        const mySeat = this.getMySeat();
+        const myTeam = this.gameEngine.getTeamIndex(mySeat);
+        const oppTeam = 1 - myTeam;
+        const teamLabel = (tIdx) => {
+          const n1 = escapeHtml(shortName(players[tIdx]?.name || ''));
+          const n2 = escapeHtml(shortName(players[tIdx + 2]?.name || ''));
+          return `${n1} & ${n2}`;
+        };
+
+        if (this.dom.scoreboardTitleText) this.dom.scoreboardTitleText.textContent = 'EŞLİ BATAK YAZBOZ';
+        if (this.dom.scoreboardRoundBadge) {
+          this.dom.scoreboardRoundBadge.textContent = `Tur ${this.gameEngine.currentRound}/${this.gameEngine.totalRounds}`;
+        }
+
+        if (this.dom.scoreboardLiveBar) {
+          const bidderIdx = this.gameEngine.highestBidderIndex;
+          const headerPill =
+            bidderIdx >= 0
+              ? `<span class="scoreboard-live-pill bidder">İhale: ${escapeHtml(shortName(players[bidderIdx]?.name))} (${this.gameEngine.highestBid})</span>`
+              : '<span class="scoreboard-live-pill">İhale bekleniyor</span>';
+          const myTricks = this.gameEngine.getTeamTricks(myTeam);
+          const oppTricks = this.gameEngine.getTeamTricks(oppTeam);
+          this.dom.scoreboardLiveBar.innerHTML =
+            `${headerPill}` +
+            `<span class="scoreboard-live-pill">🤝 Biz: ${myTricks} el</span>` +
+            `<span class="scoreboard-live-pill">⚔️ Rakip: ${oppTricks} el</span>`;
+        }
+
+        if (this.dom.scoreboardThead) {
+          this.dom.scoreboardThead.innerHTML =
+            `<tr><th>Tur</th><th>🤝 Biz (${teamLabel(myTeam)})</th><th>⚔️ Rakipler (${teamLabel(oppTeam)})</th></tr>`;
+        }
+
+        const history = this.gameEngine.roundHistory || [];
+        if (this.dom.scoreboardTbody) {
+          if (history.length === 0) {
+            this.dom.scoreboardTbody.innerHTML = `<tr><td colspan="3" style="color:#94a3b8; padding:10px;">Henüz tamamlanan el yok (${this.gameEngine.currentRound}. tur sürüyor)</td></tr>`;
+          } else {
+            this.dom.scoreboardTbody.innerHTML = history
+              .map((entry) => {
+                const cellForTeam = (tIdx) => {
+                  const val = entry.teamRoundScores?.[tIdx] ?? 0;
+                  const star = entry.bidTeam === tIdx ? '★' : '';
+                  const cls = val > 0 ? 'score-pos' : val < 0 ? 'score-neg' : '';
+                  const txt = val > 0 ? `+${val}` : `${val}`;
+                  return `<td class="${cls}">${star}${txt}</td>`;
+                };
+                return `<tr><td><strong>${entry.round}</strong></td>${cellForTeam(myTeam)}${cellForTeam(oppTeam)}</tr>`;
+              })
+              .join('');
+          }
+        }
+
+        if (this.dom.scoreboardTfoot) {
+          const t0 = this.gameEngine.teamScores?.[myTeam] ?? 0;
+          const t1 = this.gameEngine.teamScores?.[oppTeam] ?? 0;
+          this.dom.scoreboardTfoot.innerHTML = `<tr><td>TOPLAM</td><td>${t0}</td><td>${t1}</td></tr>`;
+        }
+        return;
+      }
+
       if (this.dom.scoreboardTitleText) this.dom.scoreboardTitleText.textContent = 'BATAK YAZBOZ';
       if (this.dom.scoreboardRoundBadge) {
         this.dom.scoreboardRoundBadge.textContent = `Tur ${this.gameEngine.currentRound}/${this.gameEngine.totalRounds}`;
@@ -5028,17 +5677,17 @@ class AppManager {
         const bidderIdx = this.gameEngine.highestBidderIndex;
         const headerPill =
           bidderIdx >= 0
-            ? `<span class="scoreboard-live-pill bidder">İhale: ${shortName(players[bidderIdx]?.name)} (${this.gameEngine.highestBid})</span>`
+            ? `<span class="scoreboard-live-pill bidder">İhale: ${escapeHtml(shortName(players[bidderIdx]?.name))} (${this.gameEngine.highestBid})</span>`
             : '<span class="scoreboard-live-pill">İhale bekleniyor</span>';
         const trickPills = players
-          .map((pl) => `<span class="scoreboard-live-pill">${shortName(pl.name)}: ${pl.tricksTaken || 0} el</span>`)
+          .map((pl) => `<span class="scoreboard-live-pill">${escapeHtml(shortName(pl.name))}: ${pl.tricksTaken || 0} el</span>`)
           .join('');
         this.dom.scoreboardLiveBar.innerHTML = `${headerPill}${trickPills}`;
       }
 
       if (this.dom.scoreboardThead) {
         this.dom.scoreboardThead.innerHTML = `<tr><th>Tur</th>${players
-          .map((pl) => `<th>${shortName(pl.name)}</th>`)
+          .map((pl) => `<th>${escapeHtml(shortName(pl.name))}</th>`)
           .join('')}</tr>`;
       }
 
@@ -5384,7 +6033,7 @@ class AppManager {
       player.hand.splice(targetIndex, 0, moved);
       soundFx.playCardDeal(0, 0);
     }
-    if (this.currentGameType === 'BATAK') {
+    if (this.isBatakGame()) {
       const mySeat = this.getMySeat();
       const isMyTurn = this.gameEngine.currentTurn === mySeat && this.gameEngine.gameState === 'PLAYING';
       const playableCards = isMyTurn ? this.gameEngine.getLegalCards(mySeat).map((c) => c.id) : null;
@@ -5400,7 +6049,7 @@ class AppManager {
     if (!this.gameEngine || this.gameEngine.gameState !== 'PLAYING') return;
     if (this.gameEngine.currentTurn !== mySeat) return;
 
-    if (this.currentGameType === 'BATAK') {
+    if (this.isBatakGame()) {
       if (!this.gameEngine.isCardPlayable(mySeat, card.id)) {
         soundFx.playButtonClick();
         const reason = this.gameEngine.getIllegalCardReason?.(mySeat, card.id);
@@ -5536,7 +6185,7 @@ class AppManager {
 
   updateGameControls(gameType) {
     const isOkeyType = gameType === 'OKEY' || gameType === 'OKEY101';
-    const isCardGame = gameType === 'BATAK' || gameType === 'PISTI';
+    const isCardGame = this.isBatakGame(gameType) || gameType === 'PISTI';
     const hasAI = this.hasAIAccess();
     const canSort = this.canAutoSort();
 
@@ -5544,6 +6193,7 @@ class AppManager {
     if (this.dom.btnAISort) this.dom.btnAISort.style.display = isOkeyType && hasAI ? 'inline-flex' : 'none';
     if (this.dom.btnPhotoDemo) this.dom.btnPhotoDemo.style.display = isOkeyType && hasAI ? 'inline-flex' : 'none';
     if (this.dom.batakControls) this.dom.batakControls.style.display = isCardGame && canSort ? 'inline-flex' : 'none';
+    this.renderPartnerHandDrawer();
     this.syncMobileHandMode();
   }
 
@@ -5578,8 +6228,11 @@ class AppManager {
     const mySeat = this.getMySeat();
     const isMyTurn = this.gameEngine.currentTurn === mySeat && this.gameEngine.gameState === 'PLAYING';
     const playableCards =
-      this.currentGameType === 'BATAK' && isMyTurn ? this.gameEngine.getLegalCards(mySeat).map((c) => c.id) : null;
-    const recId = this.hasAIAccess() && this.aiEnabled ? this.currentAdvice?.recommendedCard?.id || null : null;
+      this.isBatakGame() && isMyTurn ? this.gameEngine.getLegalCards(mySeat).map((c) => c.id) : null;
+    const recId =
+      this.hasAIAccess() && this.aiEnabled && !this.canControlPartnerNow()
+        ? this.currentAdvice?.recommendedCard?.id || null
+        : null;
     this.scene.renderPlayerHand(player.hand, playableCards, recId);
     this.renderMobileHandDock();
     this.appendLog(
